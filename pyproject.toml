@@ -154,6 +154,22 @@ override-dependencies = [
     "urllib3>=2.7.0,<3.0.0",  # CVE-2026-44431, CVE-2026-44432
     "python-liquid>=2.2.0,<3.0.0",  # CVE-2026-45017
 ]
+# valkey-glide requires protobuf>=6 which conflicts with google-generativeai's
+# protobuf<6 constraint. These extras cannot be installed together.
+conflicts = [
+    [
+        { package = "langflow-base", extra = "valkey" },
+        { package = "langflow-base", extra = "google" },
+    ],
+    [
+        { package = "langflow-base", extra = "valkey" },
+        { package = "langflow-base", extra = "complete" },
+    ],
+    [
+        { package = "langflow-base", extra = "valkey" },
+        { package = "langflow-base", extra = "all" },
+    ],
+]
 
 [project.scripts]
 langflow = "langflow.langflow_launcher:main"

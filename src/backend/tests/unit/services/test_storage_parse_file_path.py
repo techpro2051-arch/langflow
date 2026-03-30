@@ -4,7 +4,14 @@ from unittest.mock import Mock
 
 import pytest
 from langflow.services.storage.local import LocalStorageService
-from langflow.services.storage.s3 import S3StorageService
+
+try:
+    import aioboto3  # noqa: F401
+    from langflow.services.storage.s3 import S3StorageService
+
+    _has_s3 = True
+except ImportError:
+    _has_s3 = False
 
 
 class TestLocalStorageParseFilePath:
@@ -64,6 +71,7 @@ class TestLocalStorageParseFilePath:
         assert file_name == "image.png"
 
 
+@pytest.mark.skipif(not _has_s3, reason="aioboto3 not installed")
 class TestS3StorageParseFilePath:
     """Test S3StorageService.parse_file_path method."""
 
@@ -189,6 +197,7 @@ class TestParseFilePathRoundTrip:
         assert flow_id == "user_123"
         assert file_name == "image.png"
 
+    @pytest.mark.skipif(not _has_s3, reason="aioboto3 not installed")
     def test_s3_storage_round_trip(self):
         """Test that parse reverses build for S3 storage."""
         mock_session = Mock()
@@ -209,6 +218,7 @@ class TestParseFilePathRoundTrip:
         assert flow_id == "user_123"
         assert file_name == "image.png"
 
+    @pytest.mark.skipif(not _has_s3, reason="aioboto3 not installed")
     def test_s3_storage_round_trip_nested(self):
         """Test round trip with nested flow_id."""
         mock_session = Mock()
