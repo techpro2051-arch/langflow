@@ -1,13 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import LoadingTextComponent from "@/components/common/loadingTextComponent";
+import { CLOUD_INCOMPATIBLE_PROVIDERS } from "@/constants/cloud-incompatible-providers";
 import { useGetEnabledModels } from "@/controllers/API/queries/models/use-get-enabled-models";
 import { useGetModelProviders } from "@/controllers/API/queries/models/use-get-model-providers";
-import { usePostTemplateValue } from "@/controllers/API/queries/nodes/use-post-template-value";
 import { useRefreshModelInputs } from "@/hooks/use-refresh-model-inputs";
 import ModelProviderModal from "@/modals/modelProviderModal";
-import useAlertStore from "@/stores/alertStore";
-import type { APIClassType } from "@/types/api";
+import { useCloudModeStore } from "@/stores/cloudModeStore";
 import ForwardedIconComponent from "../../../../common/genericIconComponent";
 import { Button } from "../../../../ui/button";
 import { Command } from "../../../../ui/command";
@@ -19,11 +18,17 @@ import {
 import type { BaseInputProps } from "../../types";
 import ModelList from "./components/ModelList";
 import ModelTrigger from "./components/ModelTrigger";
-import type {
-  ModelInputComponentType,
-  ModelOption,
-  SelectedModel,
-} from "./types";
+import type { ModelInputComponentType, ModelOption } from "./types";
+
+type ModelInputValue =
+  | Array<{
+      id?: string;
+      name: string;
+      icon?: string;
+      provider?: string;
+      metadata?: Record<string, unknown>;
+    }>
+  | "connect_other_models";
 
 export default function ModelInputComponent({
   id,
@@ -40,8 +45,8 @@ export default function ModelInputComponent({
   editNode,
   inspectionPanel,
   showEmptyState = false,
-}: BaseInputProps<any> & ModelInputComponentType): JSX.Element | null {
-  const { setErrorData } = useAlertStore();
+}: BaseInputProps<ModelInputValue> &
+  ModelInputComponentType): JSX.Element | null {
   const refButton = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const [openManageProvidersDialog, setOpenManageProvidersDialog] =
@@ -54,26 +59,14 @@ export default function ModelInputComponent({
   // prevents infinite loop when no models are available
   const hasProcessedEmptyRef = useRef(false);
 
-  const postTemplateValue = usePostTemplateValue({
-    parameterId: "model",
-    nodeId: nodeId || "",
-    node: (nodeClass as APIClassType) || null,
-  });
-
   const modelType =
     nodeClass?.template?.model?.model_type === "language"
       ? "llm"
       : "embeddings";
 
-  const {
-    data: providersData = [],
-    isLoading: isLoadingProviders,
-    isFetching: isFetchingProviders,
-  } = useGetModelProviders({});
-  const { data: enabledModelsData, isLoading: isLoadingEnabledModels } =
-    useGetEnabledModels();
-
-  const isLoading = isLoadingProviders || isLoadingEnabledModels;
+  const { data: providersData = [], isFetching: isFetchingProviders } =
+    useGetModelProviders({});
+  const { data: enabledModelsData } = useGetEnabledModels();
 
   const hasEnabledProviders = useMemo(() => {
     return providersData?.some(
@@ -81,27 +74,42 @@ export default function ModelInputComponent({
     );
   }, [providersData]);
 
+  const cloudOnly = useCloudModeStore((state) => state.cloudOnly);
+
+  const enabledOptions = useMemo(
+    () =>
+      options.filter((option) => {
+        if (option.metadata?.is_disabled_provider) {
+          return false;
+        }
+
+        const provider = option.provider || "Unknown";
+        const providerModels = enabledModelsData?.enabled_models?.[provider];
+
+        return providerModels?.[option.name] !== false;
+      }),
+    [enabledModelsData?.enabled_models, options],
+  );
+
   // Groups models by their provider name for sectioned display in dropdown.
-  // Filters out models from disabled providers AND disabled models.
+  // Filters out cloud-incompatible providers when cloud mode is active.
   const groupedOptions = useMemo(() => {
     const grouped: Record<string, ModelOption[]> = {};
-    for (const option of options) {
-      if (option.metadata?.is_disabled_provider) continue;
+    for (const option of enabledOptions) {
       const provider = option.provider || "Unknown";
 
-      // Filter out disabled models using client-side enabled models data
-      // This provides a reliable fallback when backend filtering fails
-      if (enabledModelsData?.enabled_models) {
-        const providerModels = enabledModelsData.enabled_models[provider];
-        if (providerModels && providerModels[option.name] === false) {
-          continue; // Skip disabled models
-        }
+      if (cloudOnly && CLOUD_INCOMPATIBLE_PROVIDERS.has(provider)) {
+        continue;
       }
 
-      (grouped[provider] ??= []).push(option);
+      if (!grouped[provider]) {
+        grouped[provider] = [];
+      }
+
+      grouped[provider].push(option);
     }
     return grouped;
-  }, [options, enabledModelsData]);
+  }, [enabledOptions, cloudOnly]);
 
   // Flattened array of all enabled options for efficient lookups by name
   const flatOptions = useMemo(
@@ -116,7 +124,8 @@ export default function ModelInputComponent({
       return null;
     }
 
-    const currentName = value?.[0]?.name;
+    const currentValue = Array.isArray(value) ? value[0] : null;
+    const currentName = currentValue?.name;
     if (!currentName) {
       // Logic to auto-select the first model if none is selected
       // We only do this check if we have options available
@@ -127,13 +136,73 @@ export default function ModelInputComponent({
       return null;
     }
 
-    return (
-      flatOptions.find((option) => option.name === currentName) ||
-      // Fallback: If the saved name isn't in the list (e.g. disabled), select first available?
-      // Or keep displaying the stale one? Original logic selected first available.
-      (flatOptions.length > 0 ? flatOptions[0] : null)
+    const matchedOption = flatOptions.find(
+      (option) => option.name === currentName,
     );
+
+    if (matchedOption) {
+      return matchedOption;
+    }
+
+    if (currentValue) {
+      return {
+        id: currentValue.id,
+        name: currentValue.name,
+        icon: currentValue.icon || "Bot",
+        provider: currentValue.provider || "Unknown",
+        metadata: currentValue.metadata ?? {},
+      };
+    }
+
+    return flatOptions.length > 0 ? flatOptions[0] : null;
   }, [value, flatOptions]);
+
+  const showCloudIncompatibleWarning = useMemo(
+    () =>
+      cloudOnly &&
+      !!selectedModel?.provider &&
+      CLOUD_INCOMPATIBLE_PROVIDERS.has(selectedModel.provider),
+    [cloudOnly, selectedModel?.provider],
+  );
+
+  const cloudFilteredOptionCount = useMemo(
+    () =>
+      cloudOnly
+        ? enabledOptions.filter((option) =>
+            CLOUD_INCOMPATIBLE_PROVIDERS.has(option.provider || "Unknown"),
+          ).length
+        : 0,
+    [cloudOnly, enabledOptions],
+  );
+
+  const showNoCompatibleCloudModels = useMemo(
+    () =>
+      cloudOnly &&
+      enabledOptions.length > 0 &&
+      flatOptions.length === 0 &&
+      cloudFilteredOptionCount > 0 &&
+      !selectedModel,
+    [
+      cloudFilteredOptionCount,
+      cloudOnly,
+      enabledOptions.length,
+      flatOptions.length,
+      selectedModel,
+    ],
+  );
+
+  const effectiveShowEmptyState = showEmptyState || showNoCompatibleCloudModels;
+  const emptyStateLabel = showNoCompatibleCloudModels
+    ? "No cloud-compatible models"
+    : "No models enabled";
+
+  // Reset the ref when the available options change (e.g., cloud mode toggled)
+  // so auto-select can fire again for the new option set.
+  const prevFlatOptionsRef = useRef(flatOptions);
+  if (prevFlatOptionsRef.current !== flatOptions) {
+    prevFlatOptionsRef.current = flatOptions;
+    hasProcessedEmptyRef.current = false;
+  }
 
   useEffect(() => {
     // Only proceed if we have options and haven't selected a value
@@ -189,8 +258,8 @@ export default function ModelInputComponent({
     setRefreshOptions(true);
     try {
       await refreshAllModelInputs({ silent: true });
-    } catch {
-      // refreshAllModelInputs handles its own error notifications via alertStore
+    } catch (error) {
+      console.error("ModelInputComponent: refresh failed", error);
     } finally {
       setRefreshOptions(false);
     }
@@ -306,7 +375,7 @@ export default function ModelInputComponent({
 
   // Loading state (skip if showEmptyState is true - we want to show the empty dropdown instead)
   if (
-    ((!options || options.length === 0) && !showEmptyState) ||
+    ((!options || options.length === 0) && !effectiveShowEmptyState) ||
     isRefreshingAfterClose ||
     refreshOptions
   ) {
@@ -321,14 +390,16 @@ export default function ModelInputComponent({
           <ModelTrigger
             open={open}
             disabled={disabled}
-            options={options}
+            visibleOptionsCount={flatOptions.length}
             selectedModel={selectedModel}
+            showCloudIncompatibleWarning={showCloudIncompatibleWarning}
             placeholder={placeholder}
             hasEnabledProviders={hasEnabledProviders ?? false}
             onOpenManageProviders={() => setOpenManageProvidersDialog(true)}
             id={id}
             refButton={refButton}
-            showEmptyState={showEmptyState}
+            showEmptyState={effectiveShowEmptyState}
+            emptyStateLabel={emptyStateLabel}
           />
         </div>
         {renderPopoverContent()}
