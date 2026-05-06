@@ -3253,7 +3253,7 @@
                 },
                 {
                   "name": "openai",
-                  "version": "2.32.0"
+                  "version": "2.33.0"
                 }
               ],
               "total_dependencies": 5
@@ -54090,7 +54090,7 @@
                 },
                 {
                   "name": "couchbase",
-                  "version": "4.6.0"
+                  "version": "4.6.1"
                 }
               ],
               "total_dependencies": 3
@@ -63838,7 +63838,7 @@
                 },
                 {
                   "name": "openai",
-                  "version": "2.32.0"
+                  "version": "2.33.0"
                 }
               ],
               "total_dependencies": 6
@@ -68214,7 +68214,7 @@
                 },
                 {
                   "name": "googleapiclient",
-                  "version": "2.194.0"
+                  "version": "2.195.0"
                 }
               ],
               "total_dependencies": 4
@@ -69517,7 +69517,7 @@
                 },
                 {
                   "name": "googleapiclient",
-                  "version": "2.194.0"
+                  "version": "2.195.0"
                 }
               ],
               "total_dependencies": 7
@@ -72150,7 +72150,7 @@
                 },
                 {
                   "name": "git",
-                  "version": "3.1.43"
+                  "version": "3.1.47"
                 },
                 {
                   "name": "lfx",
@@ -72907,7 +72907,7 @@
                 },
                 {
                   "name": "googleapiclient",
-                  "version": "2.194.0"
+                  "version": "2.195.0"
                 },
                 {
                   "name": "langchain_core",
@@ -73322,7 +73322,7 @@
                 },
                 {
                   "name": "googleapiclient",
-                  "version": "2.194.0"
+                  "version": "2.195.0"
                 },
                 {
                   "name": "lfx",
@@ -81279,7 +81279,7 @@
                 },
                 {
                   "name": "langchain",
-                  "version": "1.2.15"
+                  "version": "1.2.17"
                 }
               ],
               "total_dependencies": 3
@@ -86257,7 +86257,7 @@
                 },
                 {
                   "name": "openai",
-                  "version": "2.32.0"
+                  "version": "2.33.0"
                 }
               ],
               "total_dependencies": 5
@@ -88527,7 +88527,7 @@
                 },
                 {
                   "name": "openai",
-                  "version": "2.32.0"
+                  "version": "2.33.0"
                 }
               ],
               "total_dependencies": 4
@@ -92615,7 +92615,7 @@
               "dependencies": [
                 {
                   "name": "toolguard",
-                  "version": "0.2.16"
+                  "version": "0.2.17"
                 },
                 {
                   "name": "lfx",
@@ -97547,7 +97547,7 @@
                 },
                 {
                   "name": "openai",
-                  "version": "2.32.0"
+                  "version": "2.33.0"
                 }
               ],
               "total_dependencies": 4
@@ -113454,7 +113454,7 @@
                 },
                 {
                   "name": "langchain_google_vertexai",
-                  "version": "3.2.2"
+                  "version": "3.2.3"
                 },
                 {
                   "name": "google",
@@ -113838,7 +113838,7 @@
                 },
                 {
                   "name": "langchain_google_vertexai",
-                  "version": "3.2.2"
+                  "version": "3.2.3"
                 },
                 {
                   "name": "google",
@@ -114586,7 +114586,7 @@
                 },
                 {
                   "name": "openai",
-                  "version": "2.32.0"
+                  "version": "2.33.0"
                 }
               ],
               "total_dependencies": 4
@@ -116011,7 +116011,7 @@
                 },
                 {
                   "name": "openai",
-                  "version": "2.32.0"
+                  "version": "2.33.0"
                 }
               ],
               "total_dependencies": 6
@@ -116563,7 +116563,7 @@
                 },
                 {
                   "name": "googleapiclient",
-                  "version": "2.194.0"
+                  "version": "2.195.0"
                 },
                 {
                   "name": "lfx",
@@ -116752,7 +116752,7 @@
                 },
                 {
                   "name": "googleapiclient",
-                  "version": "2.194.0"
+                  "version": "2.195.0"
                 },
                 {
                   "name": "lfx",
@@ -117068,7 +117068,7 @@
                 },
                 {
                   "name": "googleapiclient",
-                  "version": "2.194.0"
+                  "version": "2.195.0"
                 },
                 {
                   "name": "lfx",
@@ -117467,7 +117467,7 @@
                 },
                 {
                   "name": "googleapiclient",
-                  "version": "2.194.0"
+                  "version": "2.195.0"
                 },
                 {
                   "name": "lfx",
@@ -117730,7 +117730,7 @@
               "dependencies": [
                 {
                   "name": "googleapiclient",
-                  "version": "2.194.0"
+                  "version": "2.195.0"
                 },
                 {
                   "name": "pandas",
@@ -118101,6 +118101,6 @@
     "num_components": 355,
     "num_modules": 97
   },
-  "sha256": "30e1190dc06f5782586a9628ddb7a5705cd1aa49d4d47e90503a5ddaf85290af",
+  "sha256": "ee87341f509679c77b84be79f1d595499b3bad014bfd967c0d0c0a3db85a27eb",
   "version": "0.4.2"
 }
