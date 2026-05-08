@@ -1,3 +1,6 @@
+import json
+import uuid
+
 from langchain_community.vectorstores import Qdrant
 from langchain_core.embeddings import Embeddings
 
@@ -11,6 +14,31 @@ from lfx.io import (
     StrInput,
 )
 from lfx.schema.data import Data
+
+
+def _generate_stable_id(content: str, metadata: dict) -> str:
+    """Generate a deterministic UUID5 from document content and metadata.
+
+    Uses canonical JSON serialization (sorted keys, compact separators) so the
+    ID is independent of dict insertion order, handles nested structures, and
+    is unambiguous for content/metadata containing characters like ``|`` or
+    ``=`` that would collide under naive string concatenation. Re-ingesting the
+    same document produces the same point ID and Qdrant upserts in place rather
+    than creating duplicates.
+
+    Metadata values are expected to be JSON-serializable (the standard
+    ``Document.metadata`` shape from langchain: str / int / float / bool /
+    None / list / dict). Non-serializable values fall back to ``str()``;
+    callers who put custom objects in metadata should ensure those objects
+    have a stable ``__str__`` for IDs to remain deterministic across runs.
+    """
+    payload = json.dumps(
+        {"content": content, "metadata": metadata},
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    )
+    return str(uuid.uuid5(uuid.NAMESPACE_OID, payload))
 
 
 class QdrantVectorStoreComponent(LCVectorStoreComponent):
@@ -85,7 +113,10 @@ class QdrantVectorStoreComponent(LCVectorStoreComponent):
             raise TypeError(msg)
 
         if documents:
-            qdrant = Qdrant.from_documents(documents, embedding=self.embedding, **qdrant_kwargs, **server_kwargs)
+            ids = [_generate_stable_id(doc.page_content, doc.metadata) for doc in documents]
+            qdrant = Qdrant.from_documents(
+                documents, embedding=self.embedding, ids=ids, **qdrant_kwargs, **server_kwargs
+            )
         else:
             from qdrant_client import QdrantClient
 
