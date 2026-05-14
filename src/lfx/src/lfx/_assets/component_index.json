@@ -92801,6 +92801,217 @@
     [
       "models_and_agents",
       {
+        "A2AAgent": {
+          "base_classes": [
+            "JSON"
+          ],
+          "beta": false,
+          "conditional_paths": [],
+          "custom_fields": {},
+          "description": "Expose a flow as an A2A (Agent-to-Agent) endpoint. Returns a URL and handle that MCP Composer can consume as a tool with synchronous calls.",
+          "display_name": "A2A Agent",
+          "documentation": "https://docs.langflow.org/mcp-composer-component",
+          "edited": false,
+          "field_order": [
+            "flow_id",
+            "agent_name",
+            "agent_description",
+            "synchronous",
+            "timeout_s"
+          ],
+          "frozen": false,
+          "icon": "Users",
+          "legacy": false,
+          "metadata": {
+            "code_hash": "c1055979ab8f",
+            "dependencies": {
+              "dependencies": [
+                {
+                  "name": "lfx",
+                  "version": null
+                }
+              ],
+              "total_dependencies": 1
+            },
+            "module": "lfx.components.models_and_agents.a2a_agent_component.A2AAgentComponent"
+          },
+          "minimized": false,
+          "output_types": [],
+          "outputs": [
+            {
+              "allows_loop": false,
+              "cache": true,
+              "display_name": "A2A URL",
+              "group_outputs": false,
+              "method": "resolve_a2a_url",
+              "name": "a2a_url",
+              "selected": "JSON",
+              "tool_mode": true,
+              "types": [
+                "JSON"
+              ],
+              "value": "__UNDEFINED__"
+            },
+            {
+              "allows_loop": false,
+              "cache": true,
+              "display_name": "A2A Handle",
+              "group_outputs": false,
+              "method": "resolve_a2a_handle",
+              "name": "a2a_handle",
+              "selected": "JSON",
+              "tool_mode": true,
+              "types": [
+                "JSON"
+              ],
+              "value": "__UNDEFINED__"
+            }
+          ],
+          "pinned": false,
+          "template": {
+            "_type": "Component",
+            "agent_description": {
+              "_input_type": "MessageTextInput",
+              "advanced": false,
+              "display_name": "Agent Description",
+              "dynamic": false,
+              "info": "Description shown to consuming agents. Should describe what the agent does.",
+              "input_types": [
+                "Message"
+              ],
+              "list": false,
+              "list_add_label": "Add More",
+              "load_from_db": false,
+              "name": "agent_description",
+              "override_skip": false,
+              "placeholder": "",
+              "required": true,
+              "show": true,
+              "title_case": false,
+              "tool_mode": false,
+              "trace_as_input": true,
+              "trace_as_metadata": true,
+              "track_in_telemetry": false,
+              "type": "str",
+              "value": ""
+            },
+            "agent_name": {
+              "_input_type": "MessageTextInput",
+              "advanced": false,
+              "display_name": "Agent Name",
+              "dynamic": false,
+              "info": "Public name MCP Composer will see when listing tools.",
+              "input_types": [
+                "Message"
+              ],
+              "list": false,
+              "list_add_label": "Add More",
+              "load_from_db": false,
+              "name": "agent_name",
+              "override_skip": false,
+              "placeholder": "",
+              "required": true,
+              "show": true,
+              "title_case": false,
+              "tool_mode": false,
+              "trace_as_input": true,
+              "trace_as_metadata": true,
+              "track_in_telemetry": false,
+              "type": "str",
+              "value": ""
+            },
+            "code": {
+              "advanced": true,
+              "dynamic": true,
+              "fileTypes": [],
+              "file_path": "",
+              "info": "",
+              "list": false,
+              "load_from_db": false,
+              "multiline": true,
+              "name": "code",
+              "password": false,
+              "placeholder": "",
+              "required": true,
+              "show": true,
+              "title_case": false,
+              "type": "code",
+              "value": "\"\"\"A2A Agent component — expose a Langflow flow as an Agent-to-Agent endpoint.\n\nBridges the Solis-style requirement: MCP Composer connects to an A2A agent as\na tool, with synchronous calls. This component publishes the current flow (or\na referenced flow) at a stable A2A URL and emits a handle that\n``MCPComposerComponent`` can consume to wire the A2A agent into Composer's tool\ngraph.\n\nSee ``docs/docs/Agents/mcp-composer-component.mdx`` for how the handles\ncompose; A2A protocol details are out of scope here.\n\"\"\"\n\nfrom __future__ import annotations\n\nimport os\nfrom typing import Any\nfrom uuid import UUID\n\nfrom lfx.custom.custom_component.component import Component\nfrom lfx.io import BoolInput, IntInput, MessageTextInput, Output\nfrom lfx.log.logger import logger\nfrom lfx.schema.data import Data\n\n_DEFAULT_TIMEOUT_S = 60\n\n\ndef _a2a_base_url() -> str:\n    return os.environ.get(\"LANGFLOW_A2A_BASE_URL\", \"/api/v1/a2a\").rstrip(\"/\")\n\n\nclass A2AAgentComponent(Component):\n    display_name: str = \"A2A Agent\"\n    description: str = (\n        \"Expose a flow as an A2A (Agent-to-Agent) endpoint. Returns a URL and \"\n        \"handle that MCP Composer can consume as a tool with synchronous calls.\"\n    )\n    documentation: str = \"https://docs.langflow.org/mcp-composer-component\"\n    icon = \"Users\"\n    name = \"A2AAgent\"\n\n    inputs = [\n        MessageTextInput(\n            name=\"flow_id\",\n            display_name=\"Flow ID\",\n            info=\"Flow to expose as an A2A agent. Defaults to the current flow.\",\n            required=False,\n            advanced=True,\n        ),\n        MessageTextInput(\n            name=\"agent_name\",\n            display_name=\"Agent Name\",\n            info=\"Public name MCP Composer will see when listing tools.\",\n            required=True,\n        ),\n        MessageTextInput(\n            name=\"agent_description\",\n            display_name=\"Agent Description\",\n            info=\"Description shown to consuming agents. Should describe what the agent does.\",\n            required=True,\n        ),\n        BoolInput(\n            name=\"synchronous\",\n            display_name=\"Synchronous Calls\",\n            value=True,\n            info=\"If True, A2A calls block until the underlying flow completes (Solis requirement).\",\n        ),\n        IntInput(\n            name=\"timeout_s\",\n            display_name=\"Timeout (s)\",\n            value=_DEFAULT_TIMEOUT_S,\n            advanced=True,\n            range_spec={\"min\": 1, \"max\": 3600, \"step\": 1},\n            info=\"Max wait for a synchronous call before the A2A endpoint returns an error.\",\n        ),\n    ]\n\n    outputs = [\n        Output(display_name=\"A2A URL\", name=\"a2a_url\", method=\"resolve_a2a_url\"),\n        Output(display_name=\"A2A Handle\", name=\"a2a_handle\", method=\"resolve_a2a_handle\"),\n    ]\n\n    def _resolve_flow_id(self) -> str:\n        explicit = getattr(self, \"flow_id\", None)\n        if explicit:\n            # Coerce-validate; raise if not a UUID so users see the error early.\n            return str(UUID(str(explicit)))\n        graph = getattr(self, \"graph\", None)\n        flow_id = getattr(graph, \"flow_id\", None) if graph else None\n        if flow_id is None:\n            msg = \"A2AAgentComponent requires a flow_id (no current flow on the graph)\"\n            raise ValueError(msg)\n        return str(flow_id)\n\n    async def resolve_a2a_url(self) -> Data:\n        if not self.agent_name:\n            msg = \"agent_name is required\"\n            raise ValueError(msg)\n        flow_id = self._resolve_flow_id()\n        url = f\"{_a2a_base_url()}/agents/{flow_id}\"\n        return Data(data={\"a2a_url\": url, \"agent_name\": str(self.agent_name)})\n\n    async def resolve_a2a_handle(self) -> Data:\n        if not self.agent_name or not self.agent_description:\n            msg = \"agent_name and agent_description are required\"\n            raise ValueError(msg)\n        flow_id = self._resolve_flow_id()\n        url = f\"{_a2a_base_url()}/agents/{flow_id}\"\n        payload: dict[str, Any] = {\n            \"a2a_url\": url,\n            \"agent_name\": str(self.agent_name),\n            \"agent_description\": str(self.agent_description),\n            \"synchronous\": bool(self.synchronous),\n            \"timeout_s\": int(self.timeout_s or _DEFAULT_TIMEOUT_S),\n            \"flow_id\": flow_id,\n        }\n        logger.debug(\"A2AAgentComponent handle resolved: %s\", payload)\n        # TODO(a2a-runtime): register the flow with the A2A router so the URL\n        # above actually resolves. The router itself lives outside this PR; the\n        # component shape here is what MCPComposerComponent needs to consume.\n        return Data(data=payload)\n"
+            },
+            "flow_id": {
+              "_input_type": "MessageTextInput",
+              "advanced": true,
+              "display_name": "Flow ID",
+              "dynamic": false,
+              "info": "Flow to expose as an A2A agent. Defaults to the current flow.",
+              "input_types": [
+                "Message"
+              ],
+              "list": false,
+              "list_add_label": "Add More",
+              "load_from_db": false,
+              "name": "flow_id",
+              "override_skip": false,
+              "placeholder": "",
+              "required": false,
+              "show": true,
+              "title_case": false,
+              "tool_mode": false,
+              "trace_as_input": true,
+              "trace_as_metadata": true,
+              "track_in_telemetry": false,
+              "type": "str",
+              "value": ""
+            },
+            "synchronous": {
+              "_input_type": "BoolInput",
+              "advanced": false,
+              "display_name": "Synchronous Calls",
+              "dynamic": false,
+              "info": "If True, A2A calls block until the underlying flow completes (Solis requirement).",
+              "list": false,
+              "list_add_label": "Add More",
+              "name": "synchronous",
+              "override_skip": false,
+              "placeholder": "",
+              "required": false,
+              "show": true,
+              "title_case": false,
+              "tool_mode": false,
+              "trace_as_metadata": true,
+              "track_in_telemetry": true,
+              "type": "bool",
+              "value": true
+            },
+            "timeout_s": {
+              "_input_type": "IntInput",
+              "advanced": true,
+              "display_name": "Timeout (s)",
+              "dynamic": false,
+              "info": "Max wait for a synchronous call before the A2A endpoint returns an error.",
+              "list": false,
+              "list_add_label": "Add More",
+              "name": "timeout_s",
+              "override_skip": false,
+              "placeholder": "",
+              "range_spec": {
+                "max": 3600.0,
+                "min": 1.0,
+                "step": 1.0,
+                "step_type": "float"
+              },
+              "required": false,
+              "show": true,
+              "title_case": false,
+              "tool_mode": false,
+              "trace_as_metadata": true,
+              "track_in_telemetry": true,
+              "type": "int",
+              "value": 60
+            }
+          },
+          "tool_mode": false
+        },
         "Agent": {
           "base_classes": [
             "Data",
@@ -93800,6 +94011,328 @@
           },
           "tool_mode": false
         },
+        "FastMCPServer": {
+          "base_classes": [
+            "JSON"
+          ],
+          "beta": false,
+          "conditional_paths": [],
+          "custom_fields": {},
+          "description": "Publish a FastMCP server exposing the selected tools and skills over the chosen transport. Long-running tools return job handles via the MCP job queue.",
+          "display_name": "FastMCP Server",
+          "documentation": "https://docs.langflow.org/mcp-fastmcp-component",
+          "edited": false,
+          "field_order": [
+            "server_name",
+            "transport",
+            "host",
+            "port",
+            "tools",
+            "resources",
+            "enable_telemetry"
+          ],
+          "frozen": false,
+          "icon": "Wifi",
+          "legacy": false,
+          "metadata": {
+            "code_hash": "989670d6a5ac",
+            "dependencies": {
+              "dependencies": [
+                {
+                  "name": "lfx",
+                  "version": null
+                }
+              ],
+              "total_dependencies": 1
+            },
+            "module": "lfx.components.models_and_agents.fastmcp_server_component.FastMCPServerComponent"
+          },
+          "minimized": false,
+          "output_types": [],
+          "outputs": [
+            {
+              "allows_loop": false,
+              "cache": true,
+              "display_name": "Endpoint URL",
+              "group_outputs": false,
+              "method": "resolve_endpoint_url",
+              "name": "endpoint_url",
+              "selected": "JSON",
+              "tool_mode": true,
+              "types": [
+                "JSON"
+              ],
+              "value": "__UNDEFINED__"
+            },
+            {
+              "allows_loop": false,
+              "cache": true,
+              "display_name": "Server Handle",
+              "group_outputs": false,
+              "method": "resolve_server_handle",
+              "name": "server_handle",
+              "selected": "JSON",
+              "tool_mode": true,
+              "types": [
+                "JSON"
+              ],
+              "value": "__UNDEFINED__"
+            },
+            {
+              "allows_loop": false,
+              "cache": true,
+              "display_name": "Tool Descriptors",
+              "group_outputs": false,
+              "method": "resolve_tool_descriptors",
+              "name": "tool_descriptors",
+              "selected": "JSON",
+              "tool_mode": true,
+              "types": [
+                "JSON"
+              ],
+              "value": "__UNDEFINED__"
+            }
+          ],
+          "pinned": false,
+          "template": {
+            "_type": "Component",
+            "code": {
+              "advanced": true,
+              "dynamic": true,
+              "fileTypes": [],
+              "file_path": "",
+              "info": "",
+              "list": false,
+              "load_from_db": false,
+              "multiline": true,
+              "name": "code",
+              "password": false,
+              "placeholder": "",
+              "required": true,
+              "show": true,
+              "title_case": false,
+              "type": "code",
+              "value": "\"\"\"FastMCP Server component — publish a FastMCP server from inside a flow.\n\nLets flow authors assemble their own FastMCP server with a curated list of\ntools (sync or long-running) and resources (skills), choose a transport, and\nget back an endpoint URL external MCP clients can connect to.\n\nSee ``docs/docs/Agents/mcp-fastmcp-component.mdx`` for the full spec.\n\"\"\"\n\nfrom __future__ import annotations\n\nimport os\nfrom typing import Any\n\nfrom lfx.custom.custom_component.component import Component\nfrom lfx.io import BoolInput, DropdownInput, IntInput, MessageTextInput, Output, TableInput\nfrom lfx.log.logger import logger\nfrom lfx.schema.data import Data\n\n_DEFAULT_PORT_MIN = 7100\n_DEFAULT_PORT_MAX = 7199\n_VALID_TRANSPORTS = (\"stdio\", \"streamable_http\", \"sse\")\n\n\ndef _port_range() -> tuple[int, int]:\n    pmin = int(os.environ.get(\"LANGFLOW_FASTMCP_PORT_MIN\", _DEFAULT_PORT_MIN))\n    pmax = int(os.environ.get(\"LANGFLOW_FASTMCP_PORT_MAX\", _DEFAULT_PORT_MAX))\n    return pmin, pmax\n\n\ndef _allow_external_bind() -> bool:\n    return os.environ.get(\"LANGFLOW_FASTMCP_ALLOW_EXTERNAL_BIND\", \"false\").lower() == \"true\"\n\n\nclass FastMCPServerComponent(Component):\n    display_name: str = \"FastMCP Server\"\n    description: str = (\n        \"Publish a FastMCP server exposing the selected tools and skills over the chosen \"\n        \"transport. Long-running tools return job handles via the MCP job queue.\"\n    )\n    documentation: str = \"https://docs.langflow.org/mcp-fastmcp-component\"\n    icon = \"Wifi\"\n    name = \"FastMCPServer\"\n\n    inputs = [\n        MessageTextInput(\n            name=\"server_name\",\n            display_name=\"Server Name\",\n            info=\"Unique FastMCP server name. Defaults to langflow-<flow_id> at runtime.\",\n            required=False,\n        ),\n        DropdownInput(\n            name=\"transport\",\n            display_name=\"Transport\",\n            options=list(_VALID_TRANSPORTS),\n            value=\"streamable_http\",\n            info=\"Transport over which the server is reachable.\",\n        ),\n        MessageTextInput(\n            name=\"host\",\n            display_name=\"Host\",\n            value=\"127.0.0.1\",\n            advanced=True,\n            info=\"Bind address. 0.0.0.0 requires LANGFLOW_FASTMCP_ALLOW_EXTERNAL_BIND=true.\",\n        ),\n        IntInput(\n            name=\"port\",\n            display_name=\"Port\",\n            value=0,\n            advanced=True,\n            info=\"0 = auto-allocate from LANGFLOW_FASTMCP_PORT_MIN..MAX (default 7100-7199).\",\n        ),\n        TableInput(\n            name=\"tools\",\n            display_name=\"Tools\",\n            info=(\n                \"List of components or flows to expose as @mcp.tool(). Columns: name, \"\n                \"description, source (component id or flow id), long_running (bool).\"\n            ),\n            table_schema=[\n                {\"name\": \"name\", \"display_name\": \"Name\", \"type\": \"str\"},\n                {\"name\": \"description\", \"display_name\": \"Description\", \"type\": \"str\"},\n                {\"name\": \"source\", \"display_name\": \"Source (component/flow id)\", \"type\": \"str\"},\n                {\"name\": \"long_running\", \"display_name\": \"Long Running\", \"type\": \"bool\"},\n            ],\n            required=False,\n        ),\n        TableInput(\n            name=\"resources\",\n            display_name=\"Resources / Skills\",\n            info=(\n                \"List of resources to expose. Columns: uri, name, mime_type, content_provider. \"\n                \"Skills use mime_type=application/vnd.langflow.skill+json.\"\n            ),\n            table_schema=[\n                {\"name\": \"uri\", \"display_name\": \"URI\", \"type\": \"str\"},\n                {\"name\": \"name\", \"display_name\": \"Name\", \"type\": \"str\"},\n                {\"name\": \"mime_type\", \"display_name\": \"MIME Type\", \"type\": \"str\"},\n                {\"name\": \"content_provider\", \"display_name\": \"Content Provider\", \"type\": \"str\"},\n            ],\n            required=False,\n        ),\n        BoolInput(\n            name=\"enable_telemetry\",\n            display_name=\"Enable Telemetry\",\n            value=True,\n            advanced=True,\n            info=\"Attach the standard FastMCP lifespan telemetry hooks.\",\n        ),\n    ]\n\n    outputs = [\n        Output(display_name=\"Endpoint URL\", name=\"endpoint_url\", method=\"resolve_endpoint_url\"),\n        Output(display_name=\"Server Handle\", name=\"server_handle\", method=\"resolve_server_handle\"),\n        Output(display_name=\"Tool Descriptors\", name=\"tool_descriptors\", method=\"resolve_tool_descriptors\"),\n    ]\n\n    def _validate_transport(self) -> str:\n        transport = (self.transport or \"streamable_http\").strip()\n        if transport not in _VALID_TRANSPORTS:\n            msg = f\"transport must be one of {_VALID_TRANSPORTS}, got {transport!r}\"\n            raise ValueError(msg)\n        return transport\n\n    def _validate_bind(self, host: str) -> None:\n        if host not in {\"127.0.0.1\", \"localhost\"} and not _allow_external_bind():\n            msg = (\n                f\"host={host!r} requires LANGFLOW_FASTMCP_ALLOW_EXTERNAL_BIND=true; \"\n                \"external bind is disabled by default\"\n            )\n            raise ValueError(msg)\n\n    def _resolve_server_name(self) -> str:\n        if self.server_name:\n            return str(self.server_name)\n        graph = getattr(self, \"graph\", None)\n        flow_id = getattr(graph, \"flow_id\", None) if graph else None\n        return f\"langflow-{flow_id or 'fastmcp'}\"\n\n    def _allocate_port(self, requested: int) -> int:\n        if requested and requested > 0:\n            return requested\n        pmin, _ = _port_range()\n        # TODO(fastmcp-port-allocator): replace with a real persistent allocator\n        # service. For now return the start of the configured range; callers\n        # will get a clear bind error if the port is in use.\n        return pmin\n\n    def _row_value(self, row: Any, key: str, default: Any = None) -> Any:\n        if isinstance(row, dict):\n            return row.get(key, default)\n        return default\n\n    def _normalize_tools(self) -> list[dict[str, Any]]:\n        rows = getattr(self, \"tools\", None) or []\n        normalized: list[dict[str, Any]] = []\n        for row in rows:\n            name = self._row_value(row, \"name\")\n            source = self._row_value(row, \"source\")\n            if not name or not source:\n                continue\n            normalized.append(\n                {\n                    \"name\": str(name),\n                    \"description\": str(self._row_value(row, \"description\", \"\") or \"\"),\n                    \"source\": str(source),\n                    \"long_running\": bool(self._row_value(row, \"long_running\", default=False)),\n                }\n            )\n        return normalized\n\n    def _normalize_resources(self) -> list[dict[str, Any]]:\n        rows = getattr(self, \"resources\", None) or []\n        normalized: list[dict[str, Any]] = []\n        for row in rows:\n            uri = self._row_value(row, \"uri\")\n            if not uri:\n                continue\n            normalized.append(\n                {\n                    \"uri\": str(uri),\n                    \"name\": str(self._row_value(row, \"name\", \"\") or \"\"),\n                    \"mime_type\": str(\n                        self._row_value(row, \"mime_type\", \"application/octet-stream\") or \"application/octet-stream\"\n                    ),\n                    \"content_provider\": str(self._row_value(row, \"content_provider\", \"\") or \"\"),\n                }\n            )\n        return normalized\n\n    async def resolve_endpoint_url(self) -> Data:\n        transport = self._validate_transport()\n        host = str(self.host or \"127.0.0.1\")\n        self._validate_bind(host)\n        if transport == \"stdio\":\n            payload: dict[str, Any] = {\n                \"transport\": \"stdio\",\n                \"command\": f\"python -m langflow.runtime.fastmcp_server {self._resolve_server_name()}\",\n            }\n        else:\n            port = self._allocate_port(int(self.port or 0))\n            payload = {\n                \"transport\": transport,\n                \"host\": host,\n                \"port\": port,\n                \"url\": f\"http://{host}:{port}\",\n            }\n        # TODO(fastmcp-runtime): start the FastMCP instance via a long-lived\n        # service registered on the component manager (see service spec). The\n        # current build returns the resolved endpoint metadata so wiring can\n        # be validated without spinning up a real listener.\n        logger.debug(\"FastMCPServerComponent endpoint resolved: %s\", payload)\n        return Data(data=payload)\n\n    async def resolve_server_handle(self) -> Data:\n        name = self._resolve_server_name()\n        return Data(\n            data={\n                \"server_name\": name,\n                \"tools\": self._normalize_tools(),\n                \"resources\": self._normalize_resources(),\n            }\n        )\n\n    async def resolve_tool_descriptors(self) -> Data:\n        # Returns the same shape resolve_server_handle exposes under \"tools\",\n        # but as a standalone output so catalog and routing nodes can consume\n        # just the tool list without unpacking the handle dict.\n        return Data(data={\"tools\": self._normalize_tools()})\n"
+            },
+            "enable_telemetry": {
+              "_input_type": "BoolInput",
+              "advanced": true,
+              "display_name": "Enable Telemetry",
+              "dynamic": false,
+              "info": "Attach the standard FastMCP lifespan telemetry hooks.",
+              "list": false,
+              "list_add_label": "Add More",
+              "name": "enable_telemetry",
+              "override_skip": false,
+              "placeholder": "",
+              "required": false,
+              "show": true,
+              "title_case": false,
+              "tool_mode": false,
+              "trace_as_metadata": true,
+              "track_in_telemetry": true,
+              "type": "bool",
+              "value": true
+            },
+            "host": {
+              "_input_type": "MessageTextInput",
+              "advanced": true,
+              "display_name": "Host",
+              "dynamic": false,
+              "info": "Bind address. 0.0.0.0 requires LANGFLOW_FASTMCP_ALLOW_EXTERNAL_BIND=true.",
+              "input_types": [
+                "Message"
+              ],
+              "list": false,
+              "list_add_label": "Add More",
+              "load_from_db": false,
+              "name": "host",
+              "override_skip": false,
+              "placeholder": "",
+              "required": false,
+              "show": true,
+              "title_case": false,
+              "tool_mode": false,
+              "trace_as_input": true,
+              "trace_as_metadata": true,
+              "track_in_telemetry": false,
+              "type": "str",
+              "value": "127.0.0.1"
+            },
+            "port": {
+              "_input_type": "IntInput",
+              "advanced": true,
+              "display_name": "Port",
+              "dynamic": false,
+              "info": "0 = auto-allocate from LANGFLOW_FASTMCP_PORT_MIN..MAX (default 7100-7199).",
+              "list": false,
+              "list_add_label": "Add More",
+              "name": "port",
+              "override_skip": false,
+              "placeholder": "",
+              "required": false,
+              "show": true,
+              "title_case": false,
+              "tool_mode": false,
+              "trace_as_metadata": true,
+              "track_in_telemetry": true,
+              "type": "int",
+              "value": 0
+            },
+            "resources": {
+              "_input_type": "TableInput",
+              "advanced": false,
+              "display_name": "Resources / Skills",
+              "dynamic": false,
+              "info": "List of resources to expose. Columns: uri, name, mime_type, content_provider. Skills use mime_type=application/vnd.langflow.skill+json.",
+              "input_types": [
+                "DataFrame",
+                "Table"
+              ],
+              "is_list": true,
+              "list_add_label": "Add More",
+              "name": "resources",
+              "override_skip": false,
+              "placeholder": "",
+              "required": false,
+              "show": true,
+              "table_icon": "Table",
+              "table_schema": [
+                {
+                  "display_name": "URI",
+                  "name": "uri",
+                  "type": "str"
+                },
+                {
+                  "display_name": "Name",
+                  "name": "name",
+                  "type": "str"
+                },
+                {
+                  "display_name": "MIME Type",
+                  "name": "mime_type",
+                  "type": "str"
+                },
+                {
+                  "display_name": "Content Provider",
+                  "name": "content_provider",
+                  "type": "str"
+                }
+              ],
+              "title_case": false,
+              "tool_mode": false,
+              "trace_as_metadata": true,
+              "track_in_telemetry": false,
+              "trigger_icon": "Table",
+              "trigger_text": "Open table",
+              "type": "table",
+              "value": ""
+            },
+            "server_name": {
+              "_input_type": "MessageTextInput",
+              "advanced": false,
+              "display_name": "Server Name",
+              "dynamic": false,
+              "info": "Unique FastMCP server name. Defaults to langflow-<flow_id> at runtime.",
+              "input_types": [
+                "Message"
+              ],
+              "list": false,
+              "list_add_label": "Add More",
+              "load_from_db": false,
+              "name": "server_name",
+              "override_skip": false,
+              "placeholder": "",
+              "required": false,
+              "show": true,
+              "title_case": false,
+              "tool_mode": false,
+              "trace_as_input": true,
+              "trace_as_metadata": true,
+              "track_in_telemetry": false,
+              "type": "str",
+              "value": ""
+            },
+            "tools": {
+              "_input_type": "TableInput",
+              "advanced": false,
+              "display_name": "Tools",
+              "dynamic": false,
+              "info": "List of components or flows to expose as @mcp.tool(). Columns: name, description, source (component id or flow id), long_running (bool).",
+              "input_types": [
+                "DataFrame",
+                "Table"
+              ],
+              "is_list": true,
+              "list_add_label": "Add More",
+              "name": "tools",
+              "override_skip": false,
+              "placeholder": "",
+              "required": false,
+              "show": true,
+              "table_icon": "Table",
+              "table_schema": [
+                {
+                  "display_name": "Name",
+                  "name": "name",
+                  "type": "str"
+                },
+                {
+                  "display_name": "Description",
+                  "name": "description",
+                  "type": "str"
+                },
+                {
+                  "display_name": "Source (component/flow id)",
+                  "name": "source",
+                  "type": "str"
+                },
+                {
+                  "display_name": "Long Running",
+                  "name": "long_running",
+                  "type": "bool"
+                }
+              ],
+              "title_case": false,
+              "tool_mode": false,
+              "trace_as_metadata": true,
+              "track_in_telemetry": false,
+              "trigger_icon": "Table",
+              "trigger_text": "Open table",
+              "type": "table",
+              "value": ""
+            },
+            "transport": {
+              "_input_type": "DropdownInput",
+              "advanced": false,
+              "combobox": false,
+              "dialog_inputs": {},
+              "display_name": "Transport",
+              "dynamic": false,
+              "external_options": {},
+              "info": "Transport over which the server is reachable.",
+              "name": "transport",
+              "options": [
+                "stdio",
+                "streamable_http",
+                "sse"
+              ],
+              "options_metadata": [],
+              "override_skip": false,
+              "placeholder": "",
+              "required": false,
+              "show": true,
+              "title_case": false,
+              "toggle": false,
+              "tool_mode": false,
+              "trace_as_metadata": true,
+              "track_in_telemetry": true,
+              "type": "str",
+              "value": "streamable_http"
+            }
+          },
+          "tool_mode": false
+        },
         "LanguageModelComponent": {
           "base_classes": [
             "LanguageModel",
@@ -94160,6 +94693,266 @@
               "track_in_telemetry": false,
               "type": "slider",
               "value": 0.1
+            }
+          },
+          "tool_mode": false
+        },
+        "MCPComposer": {
+          "base_classes": [
+            "JSON"
+          ],
+          "beta": false,
+          "conditional_paths": [],
+          "custom_fields": {},
+          "description": "Run MCP Composer for the current project and expose its aggregated tools, resources, and apps to downstream nodes.",
+          "display_name": "MCP Composer",
+          "documentation": "https://docs.langflow.org/mcp-composer-component",
+          "edited": false,
+          "field_order": [
+            "project_id",
+            "streamable_http_url",
+            "auth_config",
+            "app_filter",
+            "start_timeout_s",
+            "reuse_running"
+          ],
+          "frozen": false,
+          "icon": "Server",
+          "legacy": false,
+          "metadata": {
+            "code_hash": "eaa312b93997",
+            "dependencies": {
+              "dependencies": [
+                {
+                  "name": "lfx",
+                  "version": null
+                }
+              ],
+              "total_dependencies": 1
+            },
+            "module": "lfx.components.models_and_agents.mcp_composer_component.MCPComposerComponent"
+          },
+          "minimized": false,
+          "output_types": [],
+          "outputs": [
+            {
+              "allows_loop": false,
+              "cache": true,
+              "display_name": "Composer URL",
+              "group_outputs": false,
+              "method": "resolve_composer_url",
+              "name": "composer_url",
+              "selected": "JSON",
+              "tool_mode": true,
+              "types": [
+                "JSON"
+              ],
+              "value": "__UNDEFINED__"
+            },
+            {
+              "allows_loop": false,
+              "cache": true,
+              "display_name": "Tools",
+              "group_outputs": false,
+              "method": "resolve_tools",
+              "name": "tools",
+              "selected": "JSON",
+              "tool_mode": true,
+              "types": [
+                "JSON"
+              ],
+              "value": "__UNDEFINED__"
+            },
+            {
+              "allows_loop": false,
+              "cache": true,
+              "display_name": "Resources",
+              "group_outputs": false,
+              "method": "resolve_resources",
+              "name": "resources",
+              "selected": "JSON",
+              "tool_mode": true,
+              "types": [
+                "JSON"
+              ],
+              "value": "__UNDEFINED__"
+            },
+            {
+              "allows_loop": false,
+              "cache": true,
+              "display_name": "App Handle",
+              "group_outputs": false,
+              "method": "resolve_app_handle",
+              "name": "app_handle",
+              "selected": "JSON",
+              "tool_mode": true,
+              "types": [
+                "JSON"
+              ],
+              "value": "__UNDEFINED__"
+            }
+          ],
+          "pinned": false,
+          "template": {
+            "_type": "Component",
+            "app_filter": {
+              "_input_type": "MessageTextInput",
+              "advanced": true,
+              "display_name": "App Filter",
+              "dynamic": false,
+              "info": "Comma-separated list of Composer apps to expose. Empty = all apps.",
+              "input_types": [
+                "Message"
+              ],
+              "list": false,
+              "list_add_label": "Add More",
+              "load_from_db": false,
+              "name": "app_filter",
+              "override_skip": false,
+              "placeholder": "",
+              "required": false,
+              "show": true,
+              "title_case": false,
+              "tool_mode": false,
+              "trace_as_input": true,
+              "trace_as_metadata": true,
+              "track_in_telemetry": false,
+              "type": "str",
+              "value": ""
+            },
+            "auth_config": {
+              "_input_type": "DictInput",
+              "advanced": false,
+              "display_name": "OAuth Config",
+              "dynamic": false,
+              "info": "OAuth credentials passed through to MCP Composer (oauth_host, oauth_port, oauth_server_url, oauth_callback_path, oauth_client_id, oauth_client_secret, oauth_auth_url, oauth_token_url, oauth_scopes).",
+              "list": true,
+              "list_add_label": "Add More",
+              "name": "auth_config",
+              "override_skip": false,
+              "placeholder": "",
+              "required": false,
+              "show": true,
+              "title_case": false,
+              "tool_mode": false,
+              "trace_as_input": true,
+              "track_in_telemetry": false,
+              "type": "dict",
+              "value": {}
+            },
+            "code": {
+              "advanced": true,
+              "dynamic": true,
+              "fileTypes": [],
+              "file_path": "",
+              "info": "",
+              "list": false,
+              "load_from_db": false,
+              "multiline": true,
+              "name": "code",
+              "password": false,
+              "placeholder": "",
+              "required": true,
+              "show": true,
+              "title_case": false,
+              "type": "code",
+              "value": "\"\"\"MCP Composer component — surfaces a running MCP Composer instance in a flow.\n\nWraps the existing ``MCPComposerService`` (one process per project, OAuth-aware\nproxy in front of Langflow's MCP endpoints). The component does not start a new\nComposer process on every flow run; it ensures one is running for the project\nand returns aggregated tools / resources / app references that downstream nodes\ncan consume.\n\nSee ``docs/docs/Agents/mcp-composer-component.mdx`` for the full spec.\n\"\"\"\n\nfrom __future__ import annotations\n\nimport asyncio\nfrom typing import Any\nfrom uuid import UUID\n\nfrom lfx.custom.custom_component.component import Component\nfrom lfx.io import BoolInput, DictInput, IntInput, MessageTextInput, Output\nfrom lfx.log.logger import logger\nfrom lfx.schema.data import Data\n\n_DEFAULT_START_TIMEOUT_S = 80\n\n\nclass MCPComposerComponent(Component):\n    display_name: str = \"MCP Composer\"\n    description: str = (\n        \"Run MCP Composer for the current project and expose its aggregated \"\n        \"tools, resources, and apps to downstream nodes.\"\n    )\n    documentation: str = \"https://docs.langflow.org/mcp-composer-component\"\n    icon = \"Server\"\n    name = \"MCPComposer\"\n\n    inputs = [\n        MessageTextInput(\n            name=\"project_id\",\n            display_name=\"Project ID\",\n            info=\"Defaults to the current flow's project. One Composer process per project.\",\n            advanced=True,\n            required=False,\n        ),\n        MessageTextInput(\n            name=\"streamable_http_url\",\n            display_name=\"Upstream Streamable HTTP URL\",\n            info=\"Langflow MCP endpoint Composer proxies to. Defaults to the project's /streamable URL.\",\n            advanced=True,\n            required=False,\n        ),\n        DictInput(\n            name=\"auth_config\",\n            display_name=\"OAuth Config\",\n            info=(\n                \"OAuth credentials passed through to MCP Composer (oauth_host, oauth_port, \"\n                \"oauth_server_url, oauth_callback_path, oauth_client_id, oauth_client_secret, \"\n                \"oauth_auth_url, oauth_token_url, oauth_scopes).\"\n            ),\n            is_list=True,\n            required=False,\n        ),\n        MessageTextInput(\n            name=\"app_filter\",\n            display_name=\"App Filter\",\n            info=\"Comma-separated list of Composer apps to expose. Empty = all apps.\",\n            advanced=True,\n            required=False,\n        ),\n        IntInput(\n            name=\"start_timeout_s\",\n            display_name=\"Start Timeout (s)\",\n            info=\"How long to wait for the Composer subprocess to bind its port.\",\n            value=_DEFAULT_START_TIMEOUT_S,\n            advanced=True,\n            range_spec={\"min\": 5, \"max\": 600, \"step\": 1},\n        ),\n        BoolInput(\n            name=\"reuse_running\",\n            display_name=\"Reuse Running Composer\",\n            info=\"If True (default) and a Composer is already running for this project, reuse it.\",\n            value=True,\n            advanced=True,\n        ),\n    ]\n\n    outputs = [\n        Output(display_name=\"Composer URL\", name=\"composer_url\", method=\"resolve_composer_url\"),\n        Output(display_name=\"Tools\", name=\"tools\", method=\"resolve_tools\"),\n        Output(display_name=\"Resources\", name=\"resources\", method=\"resolve_resources\"),\n        Output(display_name=\"App Handle\", name=\"app_handle\", method=\"resolve_app_handle\"),\n    ]\n\n    def _resolve_project_id(self) -> UUID:\n        raw = getattr(self, \"project_id\", None)\n        if raw:\n            return UUID(str(raw))\n        graph = getattr(self, \"graph\", None)\n        flow_project = getattr(graph, \"project_id\", None) if graph else None\n        if flow_project:\n            return UUID(str(flow_project))\n        msg = \"MCPComposerComponent requires a project_id (no current project on the graph)\"\n        raise ValueError(msg)\n\n    async def _ensure_composer_running(self) -> str:\n        from lfx.services.deps import get_service\n        from lfx.services.schema import ServiceType\n\n        service = get_service(ServiceType.MCP_COMPOSER_SERVICE)\n        project_id = self._resolve_project_id()\n        port = service.get_project_composer_port(project_id)\n        if port is None or not self.reuse_running:\n            await service.start_project_composer(\n                project_id=project_id,\n                streamable_http_url=self.streamable_http_url or \"\",\n                auth_config=self.auth_config or {},\n            )\n            deadline = self.start_timeout_s or _DEFAULT_START_TIMEOUT_S\n            elapsed = 0\n            while elapsed < deadline:\n                port = service.get_project_composer_port(project_id)\n                if port is not None:\n                    break\n                await asyncio.sleep(1)\n                elapsed += 1\n            if port is None:\n                last_err = service.get_last_error(project_id)\n                msg = f\"MCP Composer did not start within {deadline}s: {last_err or 'unknown error'}\"\n                raise RuntimeError(msg)\n        return f\"http://127.0.0.1:{port}\"\n\n    def _parse_app_filter(self) -> list[str]:\n        raw = getattr(self, \"app_filter\", None)\n        if not raw:\n            return []\n        return [item.strip() for item in str(raw).split(\",\") if item.strip()]\n\n    async def resolve_composer_url(self) -> Data:\n        url = await self._ensure_composer_running()\n        return Data(data={\"composer_url\": url})\n\n    async def resolve_tools(self) -> Data:\n        \"\"\"Aggregate tool descriptors across the selected Composer apps.\n\n        The actual fetch is deferred until Composer exposes a stable ``/apps``\n        endpoint. For now this returns a placeholder Data row with the\n        composer URL so downstream nodes wire up correctly; the integration\n        worker can replace this with a live HTTP call against Composer.\n        \"\"\"\n        url = await self._ensure_composer_running()\n        # TODO(mcp-composer): once Composer exposes /apps/<app>/tools, fetch and\n        # filter by self._parse_app_filter() before returning.\n        return Data(\n            data={\n                \"composer_url\": url,\n                \"app_filter\": self._parse_app_filter(),\n                \"tools\": [],\n            }\n        )\n\n    async def resolve_resources(self) -> Data:\n        url = await self._ensure_composer_running()\n        # TODO(mcp-composer): same as resolve_tools but for /apps/<app>/resources.\n        return Data(data={\"composer_url\": url, \"resources\": []})\n\n    async def resolve_app_handle(self) -> Data:\n        url = await self._ensure_composer_running()\n        app_filter = self._parse_app_filter()\n        # Opaque app handle — downstream components (e.g. A2AAgentComponent)\n        # use the composer URL + app names to talk to Composer's app surface\n        # directly without re-discovering tools/resources here.\n        payload: dict[str, Any] = {\n            \"composer_url\": url,\n            \"apps\": app_filter,\n            \"project_id\": str(self._resolve_project_id()),\n        }\n        logger.debug(\"MCPComposerComponent app_handle resolved: %s\", payload)\n        return Data(data=payload)\n"
+            },
+            "project_id": {
+              "_input_type": "MessageTextInput",
+              "advanced": true,
+              "display_name": "Project ID",
+              "dynamic": false,
+              "info": "Defaults to the current flow's project. One Composer process per project.",
+              "input_types": [
+                "Message"
+              ],
+              "list": false,
+              "list_add_label": "Add More",
+              "load_from_db": false,
+              "name": "project_id",
+              "override_skip": false,
+              "placeholder": "",
+              "required": false,
+              "show": true,
+              "title_case": false,
+              "tool_mode": false,
+              "trace_as_input": true,
+              "trace_as_metadata": true,
+              "track_in_telemetry": false,
+              "type": "str",
+              "value": ""
+            },
+            "reuse_running": {
+              "_input_type": "BoolInput",
+              "advanced": true,
+              "display_name": "Reuse Running Composer",
+              "dynamic": false,
+              "info": "If True (default) and a Composer is already running for this project, reuse it.",
+              "list": false,
+              "list_add_label": "Add More",
+              "name": "reuse_running",
+              "override_skip": false,
+              "placeholder": "",
+              "required": false,
+              "show": true,
+              "title_case": false,
+              "tool_mode": false,
+              "trace_as_metadata": true,
+              "track_in_telemetry": true,
+              "type": "bool",
+              "value": true
+            },
+            "start_timeout_s": {
+              "_input_type": "IntInput",
+              "advanced": true,
+              "display_name": "Start Timeout (s)",
+              "dynamic": false,
+              "info": "How long to wait for the Composer subprocess to bind its port.",
+              "list": false,
+              "list_add_label": "Add More",
+              "name": "start_timeout_s",
+              "override_skip": false,
+              "placeholder": "",
+              "range_spec": {
+                "max": 600.0,
+                "min": 5.0,
+                "step": 1.0,
+                "step_type": "float"
+              },
+              "required": false,
+              "show": true,
+              "title_case": false,
+              "tool_mode": false,
+              "trace_as_metadata": true,
+              "track_in_telemetry": true,
+              "type": "int",
+              "value": 80
+            },
+            "streamable_http_url": {
+              "_input_type": "MessageTextInput",
+              "advanced": true,
+              "display_name": "Upstream Streamable HTTP URL",
+              "dynamic": false,
+              "info": "Langflow MCP endpoint Composer proxies to. Defaults to the project's /streamable URL.",
+              "input_types": [
+                "Message"
+              ],
+              "list": false,
+              "list_add_label": "Add More",
+              "load_from_db": false,
+              "name": "streamable_http_url",
+              "override_skip": false,
+              "placeholder": "",
+              "required": false,
+              "show": true,
+              "title_case": false,
+              "tool_mode": false,
+              "trace_as_input": true,
+              "trace_as_metadata": true,
+              "track_in_telemetry": false,
+              "type": "str",
+              "value": ""
             }
           },
           "tool_mode": false
@@ -94889,6 +95682,213 @@
               "track_in_telemetry": true,
               "type": "bool",
               "value": false
+            }
+          },
+          "tool_mode": false
+        },
+        "Skill": {
+          "base_classes": [
+            "JSON"
+          ],
+          "beta": false,
+          "conditional_paths": [],
+          "custom_fields": {},
+          "description": "Wrap read-only knowledge (markdown or JSON) as an MCP resource that agents can fetch but cannot call. Plugs into FastMCP Server's resources input.",
+          "display_name": "Skill",
+          "documentation": "https://docs.langflow.org/mcp-catalog-and-long-running",
+          "edited": false,
+          "field_order": [
+            "skill_name",
+            "uri",
+            "mime_type",
+            "content",
+            "description"
+          ],
+          "frozen": false,
+          "icon": "BookOpen",
+          "legacy": false,
+          "metadata": {
+            "code_hash": "272f71d49f20",
+            "dependencies": {
+              "dependencies": [
+                {
+                  "name": "lfx",
+                  "version": null
+                }
+              ],
+              "total_dependencies": 1
+            },
+            "module": "lfx.components.models_and_agents.skill_component.SkillComponent"
+          },
+          "minimized": false,
+          "output_types": [],
+          "outputs": [
+            {
+              "allows_loop": false,
+              "cache": true,
+              "display_name": "Resource",
+              "group_outputs": false,
+              "method": "resolve_resource",
+              "name": "resource",
+              "selected": "JSON",
+              "tool_mode": true,
+              "types": [
+                "JSON"
+              ],
+              "value": "__UNDEFINED__"
+            }
+          ],
+          "pinned": false,
+          "template": {
+            "_type": "Component",
+            "code": {
+              "advanced": true,
+              "dynamic": true,
+              "fileTypes": [],
+              "file_path": "",
+              "info": "",
+              "list": false,
+              "load_from_db": false,
+              "multiline": true,
+              "name": "code",
+              "password": false,
+              "placeholder": "",
+              "required": true,
+              "show": true,
+              "title_case": false,
+              "type": "code",
+              "value": "\"\"\"Skill component — read-only knowledge wrapped as an MCP resource.\n\nSkills are MCP resources distinguished by mime type\n``application/vnd.langflow.skill+json`` (or ``text/markdown`` with a\n``langflow-skill`` profile parameter). They carry prompt fragments, domain\nontologies, runbooks — content an agent needs but should not call as a tool.\n\nSee ``docs/docs/Agents/mcp-catalog-and-long-running.mdx#skills`` for the\ndesign rationale.\n\"\"\"\n\nfrom __future__ import annotations\n\nfrom typing import Any\n\nfrom lfx.custom.custom_component.component import Component\nfrom lfx.io import DropdownInput, MessageTextInput, MultilineInput, Output\nfrom lfx.schema.data import Data\n\n_DEFAULT_SKILL_MIME = \"application/vnd.langflow.skill+json\"\n_MARKDOWN_SKILL_MIME = \"text/markdown\"\n_VALID_MIME_TYPES = (_DEFAULT_SKILL_MIME, _MARKDOWN_SKILL_MIME)\n\n\nclass SkillComponent(Component):\n    display_name: str = \"Skill\"\n    description: str = (\n        \"Wrap read-only knowledge (markdown or JSON) as an MCP resource that \"\n        \"agents can fetch but cannot call. Plugs into FastMCP Server's resources input.\"\n    )\n    documentation: str = \"https://docs.langflow.org/mcp-catalog-and-long-running\"\n    icon = \"BookOpen\"\n    name = \"Skill\"\n\n    inputs = [\n        MessageTextInput(\n            name=\"skill_name\",\n            display_name=\"Skill Name\",\n            info=\"Human-readable name. Becomes the MCP resource ``name`` field.\",\n            required=True,\n        ),\n        MessageTextInput(\n            name=\"uri\",\n            display_name=\"URI\",\n            info=(\"Resource URI. Must use the langflow-skill:// scheme. Example: langflow-skill://my-runbook\"),\n            required=True,\n        ),\n        DropdownInput(\n            name=\"mime_type\",\n            display_name=\"Content Type\",\n            options=list(_VALID_MIME_TYPES),\n            value=_DEFAULT_SKILL_MIME,\n            info=\"application/vnd.langflow.skill+json for structured data; text/markdown for prose.\",\n        ),\n        MultilineInput(\n            name=\"content\",\n            display_name=\"Content\",\n            info=\"Skill body. Markdown or JSON depending on Content Type.\",\n            required=True,\n        ),\n        MessageTextInput(\n            name=\"description\",\n            display_name=\"Description\",\n            info=\"Optional short summary of what this skill provides.\",\n            required=False,\n        ),\n    ]\n\n    outputs = [\n        Output(display_name=\"Resource\", name=\"resource\", method=\"resolve_resource\"),\n    ]\n\n    def _validate_uri(self, uri: str) -> str:\n        # Defensive: prevent path traversal in URIs that may be served from disk\n        # later by FastMCP. The langflow-skill:// scheme is opaque, so reject\n        # any traversal sequences in the body.\n        if \"..\" in uri or uri.startswith((\"file://\", \"/\")):\n            msg = f\"invalid skill URI {uri!r} — must use langflow-skill:// scheme without traversal\"\n            raise ValueError(msg)\n        if not uri.startswith(\"langflow-skill://\"):\n            msg = f\"skill URI must start with langflow-skill://, got {uri!r}\"\n            raise ValueError(msg)\n        return uri\n\n    async def resolve_resource(self) -> Data:\n        if not self.skill_name:\n            msg = \"skill_name is required\"\n            raise ValueError(msg)\n        if not self.uri:\n            msg = \"uri is required\"\n            raise ValueError(msg)\n        if not self.content:\n            msg = \"content is required\"\n            raise ValueError(msg)\n        if self.mime_type not in _VALID_MIME_TYPES:\n            msg = f\"mime_type must be one of {_VALID_MIME_TYPES}\"\n            raise ValueError(msg)\n        uri = self._validate_uri(str(self.uri))\n\n        payload: dict[str, Any] = {\n            \"uri\": uri,\n            \"name\": str(self.skill_name),\n            \"mime_type\": str(self.mime_type),\n            \"description\": str(self.description or \"\"),\n            \"content\": str(self.content),\n            \"kind\": \"skill\",\n        }\n        return Data(data=payload)\n"
+            },
+            "content": {
+              "_input_type": "MultilineInput",
+              "advanced": false,
+              "ai_enabled": false,
+              "copy_field": false,
+              "display_name": "Content",
+              "dynamic": false,
+              "info": "Skill body. Markdown or JSON depending on Content Type.",
+              "input_types": [
+                "Message"
+              ],
+              "list": false,
+              "list_add_label": "Add More",
+              "load_from_db": false,
+              "multiline": true,
+              "name": "content",
+              "override_skip": false,
+              "password": false,
+              "placeholder": "",
+              "required": true,
+              "show": true,
+              "title_case": false,
+              "tool_mode": false,
+              "trace_as_input": true,
+              "trace_as_metadata": true,
+              "track_in_telemetry": false,
+              "type": "str",
+              "value": ""
+            },
+            "description": {
+              "_input_type": "MessageTextInput",
+              "advanced": false,
+              "display_name": "Description",
+              "dynamic": false,
+              "info": "Optional short summary of what this skill provides.",
+              "input_types": [
+                "Message"
+              ],
+              "list": false,
+              "list_add_label": "Add More",
+              "load_from_db": false,
+              "name": "description",
+              "override_skip": false,
+              "placeholder": "",
+              "required": false,
+              "show": true,
+              "title_case": false,
+              "tool_mode": false,
+              "trace_as_input": true,
+              "trace_as_metadata": true,
+              "track_in_telemetry": false,
+              "type": "str",
+              "value": ""
+            },
+            "mime_type": {
+              "_input_type": "DropdownInput",
+              "advanced": false,
+              "combobox": false,
+              "dialog_inputs": {},
+              "display_name": "Content Type",
+              "dynamic": false,
+              "external_options": {},
+              "info": "application/vnd.langflow.skill+json for structured data; text/markdown for prose.",
+              "name": "mime_type",
+              "options": [
+                "application/vnd.langflow.skill+json",
+                "text/markdown"
+              ],
+              "options_metadata": [],
+              "override_skip": false,
+              "placeholder": "",
+              "required": false,
+              "show": true,
+              "title_case": false,
+              "toggle": false,
+              "tool_mode": false,
+              "trace_as_metadata": true,
+              "track_in_telemetry": true,
+              "type": "str",
+              "value": "application/vnd.langflow.skill+json"
+            },
+            "skill_name": {
+              "_input_type": "MessageTextInput",
+              "advanced": false,
+              "display_name": "Skill Name",
+              "dynamic": false,
+              "info": "Human-readable name. Becomes the MCP resource ``name`` field.",
+              "input_types": [
+                "Message"
+              ],
+              "list": false,
+              "list_add_label": "Add More",
+              "load_from_db": false,
+              "name": "skill_name",
+              "override_skip": false,
+              "placeholder": "",
+              "required": true,
+              "show": true,
+              "title_case": false,
+              "tool_mode": false,
+              "trace_as_input": true,
+              "trace_as_metadata": true,
+              "track_in_telemetry": false,
+              "type": "str",
+              "value": ""
+            },
+            "uri": {
+              "_input_type": "MessageTextInput",
+              "advanced": false,
+              "display_name": "URI",
+              "dynamic": false,
+              "info": "Resource URI. Must use the langflow-skill:// scheme. Example: langflow-skill://my-runbook",
+              "input_types": [
+                "Message"
+              ],
+              "list": false,
+              "list_add_label": "Add More",
+              "load_from_db": false,
+              "name": "uri",
+              "override_skip": false,
+              "placeholder": "",
+              "required": true,
+              "show": true,
+              "title_case": false,
+              "tool_mode": false,
+              "trace_as_input": true,
+              "trace_as_metadata": true,
+              "track_in_telemetry": false,
+              "type": "str",
+              "value": ""
             }
           },
           "tool_mode": false
@@ -120547,9 +121547,9 @@
     ]
   ],
   "metadata": {
-    "num_components": 363,
+    "num_components": 367,
     "num_modules": 99
   },
-  "sha256": "195917265aa7cb359a5ace48c2292084260f4338544d45e28862d916052bbaeb",
+  "sha256": "2574bd0a150dbb4eaa761b7deabf541c74fb6087dae580b83ad5ddd7fe8bb4b0",
   "version": "0.5.0"
 }

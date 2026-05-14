@@ -347,6 +347,10 @@ def get_lifespan(*, fix_migration=False, version=None):
                 f"started MCP Composer service in {asyncio.get_event_loop().time() - current_time:.2f}s"
             )
 
+            # MCP job executor service is started lazily on first enqueue —
+            # avoids leaking the worker pool's asyncio tasks in tests that
+            # spin up the app but never invoke a long_running MCP tool.
+
             # Gate: Auto-configure agentic MCP server (when agentic_experience enabled)
             if get_settings_service().settings.agentic_experience:
                 if is_step_complete(PreloadStep.AGENTIC_MCP):
