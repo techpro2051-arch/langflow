@@ -5,6 +5,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from lfx.services.adapters.deployment.schema import (
+    BaseDeploymentData,
     BaseDeploymentDataUpdate,
     BaseFlowArtifact,
     ConfigDeploymentBindingUpdate,
@@ -25,6 +26,7 @@ from lfx.services.adapters.deployment.schema import (
     ExecutionCreate,
     ExecutionCreateResult,
     ExecutionStatusResult,
+    ItemResult,
     RedeployResult,
     SnapshotDeploymentBindingUpdate,
     SnapshotItem,
@@ -147,6 +149,21 @@ def test_deployment_list_params_validates_deployment_names() -> None:
 
     with pytest.raises(ValidationError):
         DeploymentListParams(deployment_names=["A", "  "])
+
+
+def test_item_result_normalizes_name() -> None:
+    item = ItemResult(id="dep_1", name=" Deployment 1 ", type=DeploymentType.AGENT)
+    assert item.name == "Deployment 1"
+
+
+def test_item_result_rejects_blank_name() -> None:
+    with pytest.raises(ValidationError):
+        ItemResult(id="dep_1", name="   ", type=DeploymentType.AGENT)
+
+
+def test_item_result_rejects_blank_id() -> None:
+    with pytest.raises(ValidationError):
+        ItemResult(id="   ", name="Deployment 1", type=DeploymentType.AGENT)
 
 
 def test_snapshot_binding_update_add_ids_dedupes() -> None:
@@ -475,6 +492,38 @@ def test_operation_results_share_provider_result_contract() -> None:
 def test_base_deployment_data_update_requires_at_least_one_field() -> None:
     with pytest.raises(ValidationError, match="At least one of 'name' or 'description'"):
         BaseDeploymentDataUpdate()
+
+
+def test_base_deployment_data_update_accepts_explicit_null_description() -> None:
+    payload = BaseDeploymentDataUpdate(description=None)
+
+    assert payload.description is None
+    assert "description" in payload.model_fields_set
+
+
+def test_base_deployment_data_normalizes_name() -> None:
+    payload = BaseDeploymentData(name=" My Deployment ", type=DeploymentType.AGENT)
+    assert payload.name == "My Deployment"
+
+
+def test_base_deployment_data_rejects_blank_name() -> None:
+    with pytest.raises(ValidationError):
+        BaseDeploymentData(name="   ", type=DeploymentType.AGENT)
+
+
+def test_base_deployment_data_update_normalizes_name() -> None:
+    payload = BaseDeploymentDataUpdate(name=" My Deployment ")
+    assert payload.name == "My Deployment"
+
+
+def test_base_deployment_data_update_rejects_blank_name() -> None:
+    with pytest.raises(ValidationError):
+        BaseDeploymentDataUpdate(name="   ")
+
+
+def test_base_deployment_data_update_rejects_explicit_null_name() -> None:
+    with pytest.raises(ValidationError, match="'name' cannot be set to null"):
+        BaseDeploymentDataUpdate(name=None)
 
 
 def test_deployment_update_requires_at_least_one_section() -> None:

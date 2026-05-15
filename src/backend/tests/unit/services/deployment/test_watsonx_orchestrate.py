@@ -13,6 +13,7 @@ from lfx.services.adapters.deployment.exceptions import (
     AuthorizationError,
     CredentialResolutionError,
     DeploymentError,
+    DeploymentNotConfiguredError,
     DeploymentNotFoundError,
     DeploymentSupportError,
     InvalidContentError,
@@ -80,7 +81,20 @@ TEST_WXO_LLM = "ibm/granite-3.3-8b"
 
 
 def _normalized_provider_app_id(app_id: str) -> str:
-    return utils_module.validate_wxo_name(app_id)
+    return utils_module.validate_wxo_name(app_id, field_label="Connection app id")
+
+
+def _assert_langflow_agent_name(agent_name: str, *, display_name: str | None = None) -> None:
+    prefix = "lf_"
+    assert agent_name.startswith(prefix)
+    if display_name is not None:
+        normalized_display_name = utils_module.normalize_wxo_name(display_name).strip("_")
+        assert normalized_display_name
+        assert agent_name.startswith(f"{prefix}{normalized_display_name}_")
+    uuid_segment = agent_name.rsplit("_", maxsplit=1)[-1]
+    assert len(uuid_segment) == 8
+    assert all(char in "0123456789abcdef" for char in uuid_segment)
+    assert utils_module.validate_wxo_name(agent_name, field_label="Agent name") == agent_name
 
 
 def _reload_wxo_auth_modules():
@@ -107,13 +121,15 @@ class DummySettingsService:
 class FakeAgentClient:
     def __init__(
         self,
-        deployment: dict,
+        deployment: dict | list | None,
         listed_agents: list[dict] | None = None,
         get_payloads: dict[str, dict | list[dict]] | None = None,
         create_response: object | None = None,
         create_exception: Exception | None = None,
     ):
-        self._deployment = deployment
+        self._deployment = {**deployment} if isinstance(deployment, dict) else deployment
+        if isinstance(self._deployment, dict) and self._deployment.get("id") and not self._deployment.get("name"):
+            self._deployment["name"] = f"agent-{self._deployment['id']}"
         self._listed_agents = listed_agents or []
         self._get_payloads = get_payloads or {}
         self._create_response = create_response or SimpleNamespace(id="dep-created")
@@ -1443,6 +1459,73 @@ def test_build_provider_create_plan_creates_unbound_raw_tools_without_bind_opera
     assert plan.existing_tool_ids == []
 
 
+@pytest.mark.parametrize(
+    "display_name",
+    [
+        "123 starts with digits",
+        "a" * 500,
+    ],
+)
+def test_build_provider_create_plan_decouples_technical_name_from_display_name_edge_cases(display_name):
+    provider_create = payloads_module.WatsonxDeploymentCreatePayload.model_validate(
+        {
+            "tools": {
+                "raw_payloads": [
+                    {
+                        "id": str(UUID("00000000-0000-0000-0000-000000000072")),
+                        "name": "snapshot-edge",
+                        "description": "desc",
+                        "data": {"nodes": [], "edges": []},
+                        "tags": [],
+                        "provider_data": {"project_id": "project-1", "source_ref": "fv-create-edge"},
+                    }
+                ]
+            },
+            "llm": TEST_WXO_LLM,
+            "operations": [],
+        }
+    )
+
+    plan = create_core_module.build_provider_create_plan(
+        deployment_name=display_name,
+        provider_create=provider_create,
+    )
+
+    _assert_langflow_agent_name(plan.deployment_name, display_name=display_name)
+    assert plan.display_name == display_name
+
+
+@pytest.mark.parametrize("display_name", ["!!!", "🔥🔥"])
+def test_build_provider_create_plan_rejects_display_name_without_normalized_segment(display_name):
+    provider_create = payloads_module.WatsonxDeploymentCreatePayload.model_validate(
+        {
+            "tools": {
+                "raw_payloads": [
+                    {
+                        "id": str(UUID("00000000-0000-0000-0000-000000000072")),
+                        "name": "snapshot-edge",
+                        "description": "desc",
+                        "data": {"nodes": [], "edges": []},
+                        "tags": [],
+                        "provider_data": {"project_id": "project-1", "source_ref": "fv-create-edge"},
+                    }
+                ]
+            },
+            "llm": TEST_WXO_LLM,
+            "operations": [],
+        }
+    )
+
+    with pytest.raises(
+        InvalidContentError,
+        match="Agent display name must include at least one alphanumeric character",
+    ):
+        create_core_module.build_provider_create_plan(
+            deployment_name=display_name,
+            provider_create=provider_create,
+        )
+
+
 def test_build_provider_create_plan_attaches_existing_tool_without_connection_updates():
     provider_create = payloads_module.WatsonxDeploymentCreatePayload.model_validate(
         {
@@ -1547,7 +1630,8 @@ async def test_apply_provider_create_plan_binds_raw_tools_with_provider_app_ids(
     assert fake_clients.connections.create_calls == [{"app_id": "cfg"}]
     assert captured["connections"] == {"cfg": "conn-cfg"}
     assert fake_clients.agent.create_calls
-    assert fake_clients.agent.create_calls[0]["name"] == "my_deployment"
+    _assert_langflow_agent_name(fake_clients.agent.create_calls[0]["name"], display_name="my deployment")
+    assert fake_clients.agent.create_calls[0]["name"] != "my deployment"
     assert fake_clients.agent.create_calls[0]["tools"] == ["created-tool-1"]
     assert fake_clients.agent.create_calls[0]["llm"] == TEST_WXO_LLM
     assert result.agent_id == "dep-created"
@@ -1599,7 +1683,6 @@ async def test_apply_provider_create_plan_rolls_back_mutated_existing_tools_with
         tool_ids,  # noqa: ARG001
         agent_name,  # noqa: ARG001
         agent_display_name,  # noqa: ARG001
-        deployment_name,  # noqa: ARG001
         description,  # noqa: ARG001
         llm,  # noqa: ARG001
     ):
@@ -2275,7 +2358,8 @@ async def test_create_provider_data_prefixes_tool_and_deployment_names_but_not_c
     assert fake_clients.connections.create_calls == [{"app_id": "cfg"}]
     assert captured["connections"] == {"cfg": "conn-cfg"}
     assert fake_clients.agent.create_calls
-    assert fake_clients.agent.create_calls[0]["name"] == "my_deployment"
+    _assert_langflow_agent_name(fake_clients.agent.create_calls[0]["name"], display_name="my deployment")
+    assert fake_clients.agent.create_calls[0]["name"] != "my deployment"
     assert fake_clients.agent.create_calls[0]["display_name"] == "my deployment"
     assert fake_clients.agent.create_calls[0]["description"] == "desc"
     assert fake_clients.agent.create_calls[0]["tools"] == ["created-tool-1"]
@@ -2299,7 +2383,14 @@ async def test_list_deployments_filters_with_provider_draft_filters(monkeypatch)
         listed_agents=[
             {"id": "dep-1", "name": "deployment-1", "tools": [], "environments": [{"name": "draft"}]},
             {"id": "dep-2", "name": "deployment-2", "tools": [], "environments": [{"name": "prod"}]},
-            {"id": "dep-3", "name": "deployment-3", "tools": [], "environments": [{"name": "draft"}]},
+            {
+                "id": "dep-3",
+                "name": "deployment-3",
+                "display_name": "Deployment Three",
+                "description": "Provider description",
+                "tools": [],
+                "environments": [{"name": "draft"}],
+            },
         ],
     )
     fake_clients = _with_wxo_wrappers(
@@ -2326,6 +2417,13 @@ async def test_list_deployments_filters_with_provider_draft_filters(monkeypatch)
     )
 
     assert sorted(item.id for item in result.deployments) == ["dep-3"]
+    assert result.deployments[0].provider_data == {
+        "name": "deployment-3",
+        "display_name": "Deployment Three",
+        "description": "Provider description",
+        "tool_ids": [],
+        "environments": ["draft"],
+    }
 
 
 @pytest.mark.anyio
@@ -3210,6 +3308,7 @@ async def test_rollback_create_result_cleans_up_agent_tools_and_apps(monkeypatch
         user_id="user-1",
         deployment_id="dep-created",
         provider_result={
+            "deployment_name": "agent_api_name",
             "app_ids": ["cfg"],
             "tools_with_refs": [
                 {"source_ref": "fv-1", "tool_id": "tool-1"},
@@ -5000,7 +5099,13 @@ async def test_get_deployment_returns_agent(monkeypatch):
     service = WatsonxOrchestrateDeploymentService(DummySettingsService())
     fake_clients = SimpleNamespace(
         agent=FakeAgentClient(
-            {"id": "dep-1", "name": "my_agent", "description": "desc"},
+            {
+                "id": "dep-1",
+                "name": "my_agent",
+                "display_name": "My Agent",
+                "description": "desc",
+                "environments": [],
+            },
         ),
     )
 
@@ -5022,6 +5127,7 @@ async def test_get_deployment_includes_tool_ids_and_environment_in_provider_data
             {
                 "id": "dep-1",
                 "name": "my_agent",
+                "display_name": "My Agent",
                 "description": "desc",
                 "tools": ["tool-1", "tool-2"],
                 "environments": [{"name": "draft"}],
@@ -5038,10 +5144,37 @@ async def test_get_deployment_includes_tool_ids_and_environment_in_provider_data
     result = await service.get(user_id="user-1", deployment_id="dep-1", db=object())
 
     assert result.provider_data == {
+        "name": "my_agent",
+        "display_name": "My Agent",
+        "description": "desc",
         "tool_ids": ["tool-1", "tool-2"],
-        "environment": "draft",
+        "environments": ["draft"],
         "llm": "meta-llm",
     }
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("missing_field", ["display_name", "description"])
+async def test_get_deployment_requires_provider_display_metadata(monkeypatch, missing_field):
+    service = WatsonxOrchestrateDeploymentService(DummySettingsService())
+    agent = {
+        "id": "dep-1",
+        "name": "my_agent",
+        "display_name": "My Agent",
+        "description": "desc",
+        "tools": [],
+        "environments": [],
+    }
+    agent.pop(missing_field)
+    fake_clients = SimpleNamespace(agent=FakeAgentClient(agent))
+
+    async def mock_get_provider_clients(*, user_id, db):  # noqa: ARG001
+        return fake_clients
+
+    monkeypatch.setattr(service, "_get_provider_clients", mock_get_provider_clients)
+
+    with pytest.raises(DeploymentError, match="getting a deployment"):
+        await service.get(user_id="user-1", deployment_id="dep-1", db=object())
 
 
 @pytest.mark.anyio
@@ -5049,7 +5182,13 @@ async def test_get_deployment_defaults_tool_ids_to_empty_list(monkeypatch):
     service = WatsonxOrchestrateDeploymentService(DummySettingsService())
     fake_clients = SimpleNamespace(
         agent=FakeAgentClient(
-            {"id": "dep-1", "name": "my_agent", "description": "desc"},
+            {
+                "id": "dep-1",
+                "name": "my_agent",
+                "display_name": "My Agent",
+                "description": "desc",
+                "environments": [],
+            },
         ),
     )
 
@@ -5061,8 +5200,12 @@ async def test_get_deployment_defaults_tool_ids_to_empty_list(monkeypatch):
     result = await service.get(user_id="user-1", deployment_id="dep-1", db=object())
 
     assert result.provider_data == {
+        "name": "my_agent",
+        "display_name": "My Agent",
+        "description": "desc",
         "tool_ids": [],
-        "environment": "unknown",
+        "llm": None,
+        "environments": [],
     }
 
 
@@ -5191,38 +5334,9 @@ async def test_delete_only_deletes_agent_not_tools_or_configs(monkeypatch):
 
 
 @pytest.mark.anyio
-async def test_get_status_connected(monkeypatch):
+async def test_get_status_not_configured():
     service = WatsonxOrchestrateDeploymentService(DummySettingsService())
-    fake_clients = SimpleNamespace(
-        agent=FakeAgentClient(
-            {"id": "dep-1", "environments": [{"name": "draft", "id": "env-1"}]},
-        ),
-    )
-
-    async def mock_get_provider_clients(*, user_id, db):  # noqa: ARG001
-        return fake_clients
-
-    monkeypatch.setattr(service, "_get_provider_clients", mock_get_provider_clients)
-
-    result = await service.get_status(user_id="user-1", deployment_id="dep-1", db=object())
-    assert result.id == "dep-1"
-    assert result.provider_data["status"] == "connected"
-    assert result.provider_data["environments"] == ["draft"]
-
-
-@pytest.mark.anyio
-async def test_get_status_not_found(monkeypatch):
-    service = WatsonxOrchestrateDeploymentService(DummySettingsService())
-    fake_clients = SimpleNamespace(
-        agent=FakeAgentClient(None),
-    )
-
-    async def mock_get_provider_clients(*, user_id, db):  # noqa: ARG001
-        return fake_clients
-
-    monkeypatch.setattr(service, "_get_provider_clients", mock_get_provider_clients)
-
-    with pytest.raises(DeploymentNotFoundError, match="dep-1"):
+    with pytest.raises(DeploymentNotConfiguredError, match="Deployment status is not configured"):
         await service.get_status(user_id="user-1", deployment_id="dep-1", db=object())
 
 
@@ -5255,9 +5369,42 @@ async def test_update_deployment_name_and_description(monkeypatch):
     assert len(fake_agent.update_calls) == 1
     agent_id, payload = fake_agent.update_calls[0]
     assert agent_id == "dep-1"
-    assert payload["name"] == "new_name"
     assert payload["display_name"] == "new name"
+    _assert_langflow_agent_name(payload["name"], display_name="new name")
     assert payload["description"] == "new desc"
+    assert result.provider_result is not None
+    assert result.provider_result.deployment_name == payload["name"]
+
+
+@pytest.mark.anyio
+async def test_update_deployment_name_generates_technical_slug(monkeypatch):
+    service = WatsonxOrchestrateDeploymentService(DummySettingsService())
+    fake_agent = FakeAgentClient({"id": "dep-1", "name": "provider_agent_name", "tools": []})
+    fake_clients = SimpleNamespace(
+        agent=fake_agent,
+        tool=FakeToolClient([]),
+        connections=FakeConnectionsClient(),
+    )
+
+    async def mock_get_provider_clients(*, user_id, db):  # noqa: ARG001
+        return fake_clients
+
+    monkeypatch.setattr(service, "_get_provider_clients", mock_get_provider_clients)
+
+    result = await service.update(
+        user_id="user-1",
+        deployment_id="dep-1",
+        payload=DeploymentUpdate(spec=BaseDeploymentDataUpdate(name="new name")),
+        db=object(),
+    )
+
+    assert len(fake_agent.update_calls) == 1
+    agent_id, payload = fake_agent.update_calls[0]
+    assert agent_id == "dep-1"
+    assert payload["display_name"] == "new name"
+    _assert_langflow_agent_name(payload["name"], display_name="new name")
+    assert result.provider_result is not None
+    assert result.provider_result.deployment_name == payload["name"]
 
 
 @pytest.mark.anyio
@@ -5289,7 +5436,14 @@ async def test_list_deployments_without_params(monkeypatch):
     fake_agent = FakeAgentClient(
         {"id": "dep-1", "tools": []},
         listed_agents=[
-            {"id": "dep-1", "name": "agent-1", "tools": [], "environments": [{"name": "draft"}]},
+            {
+                "id": "dep-1",
+                "name": "agent-1",
+                "display_name": "Agent One",
+                "description": "desc",
+                "tools": [],
+                "environments": [{"name": "draft"}],
+            },
         ],
     )
     fake_clients = _with_wxo_wrappers(
@@ -5310,12 +5464,49 @@ async def test_list_deployments_without_params(monkeypatch):
 
 
 @pytest.mark.anyio
-async def test_list_deployments_with_names_filter(monkeypatch):
+@pytest.mark.parametrize("missing_field", ["display_name", "description"])
+async def test_list_deployments_requires_provider_display_metadata(monkeypatch, missing_field):
+    service = WatsonxOrchestrateDeploymentService(DummySettingsService())
+    agent = {
+        "id": "dep-1",
+        "name": "agent-1",
+        "display_name": "Agent One",
+        "description": "desc",
+        "tools": [],
+        "environments": [{"name": "draft"}],
+    }
+    agent.pop(missing_field)
+    fake_agent = FakeAgentClient({"id": "dep-1", "tools": []}, listed_agents=[agent])
+    fake_clients = _with_wxo_wrappers(
+        SimpleNamespace(
+            _base=fake_agent,
+            agent=fake_agent,
+        )
+    )
+
+    async def mock_get_provider_clients(*, user_id, db):  # noqa: ARG001
+        return fake_clients
+
+    monkeypatch.setattr(service, "_get_provider_clients", mock_get_provider_clients)
+
+    with pytest.raises(DeploymentError, match="listing deployments"):
+        await service.list(user_id="user-1", db=object(), params=None)
+
+
+@pytest.mark.anyio
+async def test_list_deployments_ignores_removed_names_filter(monkeypatch):
     service = WatsonxOrchestrateDeploymentService(DummySettingsService())
     fake_agent = FakeAgentClient(
         {"id": "dep-1", "tools": []},
         listed_agents=[
-            {"id": "dep-1", "name": "agent-1", "tools": [], "environments": [{"name": "draft"}]},
+            {
+                "id": "dep-1",
+                "name": "agent-1",
+                "display_name": "Agent One",
+                "description": "desc",
+                "tools": [],
+                "environments": [{"name": "draft"}],
+            },
         ],
     )
     fake_clients = _with_wxo_wrappers(
@@ -5330,13 +5521,12 @@ async def test_list_deployments_with_names_filter(monkeypatch):
 
     monkeypatch.setattr(service, "_get_provider_clients", mock_get_provider_clients)
 
-    params = DeploymentListParams(deployment_names=["agent-1", "agent-2"])
+    params = DeploymentListParams()
     result = await service.list(user_id="user-1", db=object(), params=params)
     assert len(result.deployments) == 1
     assert result.deployments[0].id == "dep-1"
 
-    # Verify the names param was pushed to the underlying WXO client
-    assert fake_agent.last_list_params == {"names": ["agent-1", "agent-2"]}
+    assert fake_agent.last_list_params is None
 
 
 @pytest.mark.anyio
@@ -5440,30 +5630,6 @@ async def test_list_llms_invalid_payload_raises_deployment_error(monkeypatch):
 
     with pytest.raises(DeploymentError, match="listing deployment LLMs"):
         await service.list_llms(user_id="user-1", db=object())
-
-
-@pytest.mark.anyio
-async def test_get_status_handles_client_api_exception(monkeypatch):
-    service = WatsonxOrchestrateDeploymentService(DummySettingsService())
-
-    class FailingAgentClient(FakeAgentClient):
-        def get_draft_by_id(self, deployment_id: str):  # noqa: ARG002
-            resp = SimpleNamespace(status_code=500, text='{"detail": "internal error"}')
-            from ibm_watsonx_orchestrate_clients.tools.tool_client import ClientAPIException
-
-            raise ClientAPIException(response=resp)
-
-    fake_clients = SimpleNamespace(
-        agent=FailingAgentClient(None),
-    )
-
-    async def mock_get_provider_clients(*, user_id, db):  # noqa: ARG001
-        return fake_clients
-
-    monkeypatch.setattr(service, "_get_provider_clients", mock_get_provider_clients)
-
-    with pytest.raises(DeploymentError, match="getting a deployment health"):
-        await service.get_status(user_id="user-1", deployment_id="dep-1", db=object())
 
 
 @pytest.mark.anyio
@@ -5830,22 +5996,22 @@ def test_normalize_wxo_name():
 def test_validate_wxo_name_valid():
     from langflow.services.adapters.deployment.watsonx_orchestrate.utils import validate_wxo_name
 
-    assert validate_wxo_name("my_deployment") == "my_deployment"
-    assert validate_wxo_name("My Deployment!") == "My_Deployment"
+    assert validate_wxo_name("my_deployment", field_label="Tool name") == "my_deployment"
+    assert validate_wxo_name("My Deployment!", field_label="Tool name") == "My_Deployment"
 
 
 def test_validate_wxo_name_empty():
     from langflow.services.adapters.deployment.watsonx_orchestrate.utils import validate_wxo_name
 
-    with pytest.raises(InvalidContentError, match="alphanumeric"):
-        validate_wxo_name("!!!")
+    with pytest.raises(InvalidContentError, match="Tool name must include at least one alphanumeric character"):
+        validate_wxo_name("!!!", field_label="Tool name")
 
 
 def test_validate_wxo_name_starts_with_digit():
     from langflow.services.adapters.deployment.watsonx_orchestrate.utils import validate_wxo_name
 
-    with pytest.raises(InvalidContentError, match="start with a letter"):
-        validate_wxo_name("123abc")
+    with pytest.raises(InvalidContentError, match="Tool name must start with a letter"):
+        validate_wxo_name("123abc", field_label="Tool name")
 
 
 @pytest.mark.anyio
@@ -5957,7 +6123,6 @@ async def test_create_agent_deployment_maps_agent_conflict_with_structured_resou
             tool_ids=["tool-1"],
             agent_name="my_agent",
             agent_display_name="My Agent",
-            deployment_name="my deployment",
             description="desc",
             llm=TEST_WXO_LLM,
         )
@@ -6142,7 +6307,6 @@ def test_build_agent_payload_from_values_structure():
     payload = build_agent_payload_from_values(
         agent_name="agent_name",
         agent_display_name="Agent Name",
-        deployment_name="test",
         description="test description",
         tool_ids=["tool-1", "tool-2"],
         llm=TEST_WXO_LLM,
@@ -6152,6 +6316,20 @@ def test_build_agent_payload_from_values_structure():
     assert payload["description"] == "test description"
     assert payload["tools"] == ["tool-1", "tool-2"]
     assert payload["llm"] == TEST_WXO_LLM
+
+
+def test_build_agent_payload_from_values_uses_display_name_for_default_description():
+    from langflow.services.adapters.deployment.watsonx_orchestrate.utils import build_agent_payload_from_values
+
+    payload = build_agent_payload_from_values(
+        agent_name="agent_name",
+        agent_display_name="Agent Name",
+        description="   ",
+        tool_ids=["tool-1"],
+        llm=TEST_WXO_LLM,
+    )
+
+    assert payload["description"] == "Langflow deployment Agent Name"
 
 
 def test_extract_agent_tool_ids():

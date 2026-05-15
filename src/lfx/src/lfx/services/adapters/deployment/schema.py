@@ -50,6 +50,12 @@ IdLike = UUID | NormalizedId
 DEPLOYMENT_DESCRIPTION_MAX_LENGTH = 500
 
 
+def truncate_deployment_description(description: str | None) -> str | None:
+    if description is None:
+        return None
+    return description[:DEPLOYMENT_DESCRIPTION_MAX_LENGTH]
+
+
 class DeploymentType(str, Enum):
     """Core deployment types recognized by LFX contracts.
 
@@ -341,7 +347,7 @@ class ProviderResultModel(BaseModel, Generic[T_ProviderResult]):
 class BaseDeploymentData(BaseModel):
     """Model representing a data for a deployment."""
 
-    name: str = Field(description="The name of the deployment")
+    name: NormalizedStr = Field(description="The name of the deployment")
     description: str = Field(
         default="",
         max_length=DEPLOYMENT_DESCRIPTION_MAX_LENGTH,
@@ -378,7 +384,7 @@ class ItemResult(ProviderDataModel[T_DeploymentItemData]):
     """Model representing a result for a deployment list item."""
 
     id: IdLike = Field(description="The id of the deployment")
-    name: str = Field(description="The name of the deployment")
+    name: NormalizedStr = Field(description="The name of the deployment")
     type: DeploymentType = Field(description="The type of the deployment")
     created_at: datetime.datetime | None = Field(None, description="The created timestamp of the deployment")
     updated_at: datetime.datetime | None = Field(None, description="The last updated timestamp of the deployment")
@@ -472,11 +478,6 @@ class DeploymentListParams(_BaseListParams[T_DeploymentListParams]):
         None,
         description="Config ids to filter by.",
     )
-    deployment_names: list[NormalizedStr] | None = Field(
-        None,
-        min_length=1,
-        description="Deployment names to filter by.",
-    )
 
     @field_validator("deployment_types")
     @classmethod
@@ -546,7 +547,7 @@ def get_deployment_create_schema() -> str:
 class BaseDeploymentDataUpdate(BaseModel):
     """Deployment base update payload."""
 
-    name: str | None = Field(None, description="The name of the deployment")
+    name: NormalizedStr | None = Field(None, description="The name of the deployment")
     description: str | None = Field(
         None,
         max_length=DEPLOYMENT_DESCRIPTION_MAX_LENGTH,
@@ -555,7 +556,10 @@ class BaseDeploymentDataUpdate(BaseModel):
 
     @model_validator(mode="after")
     def validate_has_changes(self) -> "BaseDeploymentDataUpdate":
-        if self.name is None and self.description is None:
+        if "name" in self.model_fields_set and self.name is None:
+            msg = "'name' cannot be set to null."
+            raise ValueError(msg)
+        if "description" not in self.model_fields_set and self.name is None:
             msg = "At least one of 'name' or 'description' must be provided."
             raise ValueError(msg)
         return self

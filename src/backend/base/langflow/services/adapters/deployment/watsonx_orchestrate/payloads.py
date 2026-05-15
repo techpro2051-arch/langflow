@@ -459,6 +459,7 @@ class WatsonxDeploymentCreateResultData(BaseModel):
 
     model_config = ConfigDict(extra="ignore")
 
+    deployment_name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
     app_ids: list[NormalizedId] = Field(default_factory=list)
     tools_with_refs: list[WatsonxToolRefBinding] = Field(default_factory=list)
     tool_app_bindings: list[WatsonxToolAppBinding] = Field(default_factory=list)
@@ -508,6 +509,7 @@ class WatsonxDeploymentUpdateResultData(BaseModel):
 
     model_config = ConfigDict(extra="ignore")
 
+    deployment_name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
     created_app_ids: list[NormalizedId] = Field(default_factory=list)
     created_snapshot_ids: list[NormalizedId] = Field(default_factory=list)
     added_snapshot_ids: list[NormalizedId] = Field(default_factory=list)
@@ -595,6 +597,19 @@ class WatsonxConfigItemProviderData(BaseModel):
     environment: NormalizedStr
 
 
+class WatsonxDeploymentItemProviderData(BaseModel):
+    """Provider data contract for deployment list items."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    display_name: str
+    description: str
+    tool_ids: list[NormalizedId]
+    llm: NormalizedId | None = None
+    environments: list[NormalizedStr]
+
+
 class WatsonxConfigListResultData(BaseModel):
     """Provider-result metadata contract for config listing.
 
@@ -668,6 +683,7 @@ PAYLOAD_SCHEMAS = DeploymentPayloadSchemas(
     flow_artifact=PayloadSlot(WatsonxFlowArtifactProviderData),
     snapshot_item_data=PayloadSlot(WatsonxSnapshotConnectionsProviderData),
     config_item_data=PayloadSlot(WatsonxConfigItemProviderData),
+    deployment_item_data=PayloadSlot(WatsonxDeploymentItemProviderData),
     deployment_create_result=PayloadSlot(WatsonxDeploymentCreateResultData),
     deployment_update=PayloadSlot(WatsonxDeploymentUpdatePayload),
     deployment_update_result=PayloadSlot(WatsonxDeploymentUpdateResultData),

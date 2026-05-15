@@ -49,9 +49,9 @@ from langflow.services.adapters.deployment.watsonx_orchestrate.payloads import (
     WatsonxUnbindOperation,
 )
 from langflow.services.adapters.deployment.watsonx_orchestrate.utils import (
+    build_langflow_wxo_resource_name,
     dedupe_list,
     extract_agent_tool_ids,
-    validate_wxo_name,
 )
 
 if TYPE_CHECKING:
@@ -592,7 +592,11 @@ async def apply_provider_update_plan_with_rollback(
     )
 
 
-def build_update_payload_from_spec(spec: BaseDeploymentDataUpdate | None, *, llm: str | None = None) -> dict[str, Any]:
+def build_update_payload_from_spec(
+    spec: BaseDeploymentDataUpdate | None,
+    *,
+    llm: str | None = None,
+) -> dict[str, Any]:
     """Build agent update payload from deployment spec updates.
 
     Uses ``exclude_unset=True`` so that fields the caller did not explicitly
@@ -601,17 +605,20 @@ def build_update_payload_from_spec(spec: BaseDeploymentDataUpdate | None, *, llm
     leaves it unchanged).
     """
     update_payload: dict[str, Any] = {}
-    if spec:
-        spec_updates = spec.model_dump(exclude_unset=True)
-        if "name" in spec_updates and spec_updates["name"] is not None:
-            update_payload.update(
-                {
-                    "name": validate_wxo_name(spec_updates["name"]),
-                    "display_name": spec_updates["name"],
-                }
-            )
-        if "description" in spec_updates:
-            update_payload["description"] = spec_updates["description"]
+
     if llm is not None:
         update_payload["llm"] = llm
+
+    if not spec:
+        return update_payload
+
+    if "description" in spec.model_fields_set:
+        update_payload["description"] = spec.description
+
+    if "name" in spec.model_fields_set:
+        if spec.name is None:
+            msg = "Agent 'name' cannot be set to null."
+            raise InvalidContentError(message=msg)
+        update_payload["display_name"] = spec.name
+        update_payload["name"] = build_langflow_wxo_resource_name(spec.name, resource="Agent")
     return update_payload

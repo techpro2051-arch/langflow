@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from fastapi import HTTPException, status
 from ibm_cloud_sdk_core import ApiException
@@ -16,6 +16,7 @@ from lfx.services.adapters.deployment.exceptions import (
     AuthorizationError,
     AuthSchemeError,
     DeploymentError,
+    DeploymentNotConfiguredError,
     DeploymentNotFoundError,
     DeploymentSupportError,
     InvalidContentError,
@@ -82,7 +83,7 @@ from langflow.services.adapters.deployment.watsonx_orchestrate.core.models impor
     fetch_models_adapter,
 )
 from langflow.services.adapters.deployment.watsonx_orchestrate.core.retry import (
-    retry_create,
+    retry_update,
     rollback_created_resources,
 )
 from langflow.services.adapters.deployment.watsonx_orchestrate.core.status import (
@@ -123,9 +124,9 @@ from langflow.services.deps import get_settings_service
 
 logger = logging.getLogger(__name__)
 
+
 if TYPE_CHECKING:
     from collections.abc import Sequence
-    from typing import Any
 
     from lfx.services.settings.service import SettingsService
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -185,6 +186,29 @@ class WatsonxOrchestrateDeploymentService(BaseDeploymentService):
         except (AdapterPayloadMissingError, AdapterPayloadValidationError) as exc:
             detail = exc.format_first_error() if isinstance(exc, AdapterPayloadValidationError) else str(exc)
             raise InvalidContentError(message=detail) from None
+
+    def _validate_deployment_item_provider_data(
+        self,
+        agent: dict[str, Any],
+        *,
+        for_detail: bool = False,
+    ) -> dict[str, object]:
+        """Validate deployment item provider_data via the configured slot.
+
+        ``llm`` is detail-only metadata in Langflow's API shape. The adapter list path
+        omits it so list responses do not carry fields the list API intentionally hides.
+        """
+        raw: dict[str, object] = {
+            "name": agent["name"],
+            "display_name": agent["display_name"],
+            "description": agent["description"],
+            "tool_ids": extract_agent_tool_ids(agent),
+            "environments": get_agent_environments(agent),
+        }
+        if for_detail:
+            raw["llm"] = agent.get("llm")
+
+        return self.payload_schemas.deployment_item_data.parse(raw).model_dump(mode="json", exclude_unset=True)
 
     async def create(
         self,
@@ -249,6 +273,7 @@ class WatsonxOrchestrateDeploymentService(BaseDeploymentService):
             raise DeploymentError(message=msg, error_code="deployment_error") from exc
 
         create_result_payload = WatsonxDeploymentCreateResultData(
+            deployment_name=apply_result.deployment_name,
             app_ids=apply_result.app_ids,
             tools_with_refs=apply_result.tools_with_refs,
             tool_app_bindings=apply_result.tool_app_bindings,
@@ -367,9 +392,6 @@ class WatsonxOrchestrateDeploymentService(BaseDeploymentService):
             if params and params.deployment_ids and "ids" not in query_params:
                 query_params["ids"] = [str(_id) for _id in params.deployment_ids]
 
-            if params and params.deployment_names and "names" not in query_params:
-                query_params["names"] = list(params.deployment_names)
-
             # if different deployment types
             # are distinct resources in wxO
             # then we should probably raise an error if
@@ -386,10 +408,7 @@ class WatsonxOrchestrateDeploymentService(BaseDeploymentService):
                 get_deployment_metadata(
                     data=agent,
                     deployment_type=DeploymentType.AGENT,
-                    provider_data={
-                        "tool_ids": extract_agent_tool_ids(agent),
-                        "environments": get_agent_environments(agent),
-                    },
+                    provider_data=self._validate_deployment_item_provider_data(agent, for_detail=False),
                 )
                 for agent in raw_agents
             ]
@@ -427,16 +446,19 @@ class WatsonxOrchestrateDeploymentService(BaseDeploymentService):
         if not agent:
             msg = f"Deployment '{deployment_id}' not found."
             raise DeploymentNotFoundError(msg)
-        environments = get_agent_environments(agent) if isinstance(agent, dict) and "environments" in agent else []
-        return get_deployment_detail_metadata(
-            data=agent,
-            deployment_type=DeploymentType.AGENT,
-            provider_data={
-                "tool_ids": extract_agent_tool_ids(agent),
-                "environment": environments[0] if environments else "unknown",
-                **({"llm": agent["llm"]} if isinstance(agent, dict) and agent.get("llm") else {}),
-            },
-        )
+        try:
+            return get_deployment_detail_metadata(
+                data=agent,
+                deployment_type=DeploymentType.AGENT,
+                provider_data=self._validate_deployment_item_provider_data(agent, for_detail=True),
+            )
+        except Exception as exc:  # noqa: BLE001
+            raise_as_deployment_error(
+                exc,
+                error_prefix=ErrorPrefix.GET,
+                log_msg="Unexpected error validating wxO deployment",
+                pass_through=(AuthenticationError, AuthorizationError, DeploymentNotFoundError),
+            )
 
     async def update(
         self,
@@ -472,19 +494,21 @@ class WatsonxOrchestrateDeploymentService(BaseDeploymentService):
                 payload.spec,
                 llm=provider_update.llm if provider_update is not None else None,
             )
+            final_name = update_payload.get("name", agent["name"])
 
             if payload.provider_data is None or not (provider_update is not None and provider_update.has_tool_work):
                 if not update_payload:
                     msg = "provider_data is required when update operations do not include spec changes."
                     raise InvalidContentError(message=msg)
-                await retry_create(
+                await retry_update(
                     asyncio.to_thread,
                     clients.agent.update,
                     agent_id,
                     update_payload,
                 )
                 return DeploymentUpdateResult[WatsonxDeploymentUpdateResultData](
-                    id=deployment_id, provider_result=WatsonxDeploymentUpdateResultData()
+                    id=deployment_id,
+                    provider_result=WatsonxDeploymentUpdateResultData(deployment_name=final_name),
                 )
 
             provider_plan = build_provider_update_plan(
@@ -506,6 +530,7 @@ class WatsonxOrchestrateDeploymentService(BaseDeploymentService):
                 id=deployment_id,
                 provider_result=self.payload_schemas.deployment_update_result.apply(
                     WatsonxDeploymentUpdateResultData(
+                        deployment_name=final_name,
                         created_app_ids=apply_result.created_app_ids,
                         created_snapshot_ids=apply_result.created_snapshot_ids,
                         added_snapshot_ids=apply_result.added_snapshot_ids,
@@ -596,45 +621,17 @@ class WatsonxOrchestrateDeploymentService(BaseDeploymentService):
 
         return DeploymentDeleteResult(id=agent_id)
 
-    # TODO: get status normally if its a live agent
-    # if its draft, use the current 'exists' or raise not found logic
     async def get_status(
         self,
         *,
         user_id: IdLike,
         deployment_id: IdLike,
-        deployment_type: DeploymentType | None = None,  # noqa: ARG002
+        deployment_type: DeploymentType | None = None,
         db: AsyncSession,
     ) -> DeploymentStatusResult:
-        """Get deployment status from wxO agent metadata.
-
-        Note: wxO does not expose a dedicated health endpoint for draft Agents. Status is
-        inferred from agent existence and environment metadata -- "connected"
-        means the agent draft was found, not that it is healthy at runtime.
-        """
-        agent_id = _normalize_and_validate_id(str(deployment_id), field_name="deployment_id")
-
-        clients = await self._get_provider_clients(user_id=user_id, db=db)
-
-        try:
-            agent = await asyncio.to_thread(clients.agent.get_draft_by_id, agent_id)
-        except Exception as exc:  # noqa: BLE001
-            raise_as_deployment_error(
-                exc,
-                error_prefix=ErrorPrefix.HEALTH,
-                log_msg="Unexpected error fetching wxO deployment status",
-            )
-
-        if not agent or isinstance(agent, str):  # the adk returns a string if not found
-            raise DeploymentNotFoundError(deployment_id=agent_id)
-
-        return DeploymentStatusResult(
-            id=agent_id,
-            provider_data={
-                "status": "connected",
-                "environments": get_agent_environments(agent),
-            },
-        )
+        _ = (user_id, deployment_id, deployment_type, db)
+        msg = "Deployment status is not configured for the Watsonx Orchestrate deployment adapter."
+        raise DeploymentNotConfiguredError(msg)
 
     async def create_execution(
         self,
