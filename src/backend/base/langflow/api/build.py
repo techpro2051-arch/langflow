@@ -4,7 +4,6 @@ import time
 import traceback
 import uuid
 from collections.abc import AsyncIterator
-from typing import Protocol, runtime_checkable
 
 from fastapi import BackgroundTasks, HTTPException, Response
 from lfx.graph.graph.base import Graph
@@ -41,21 +40,6 @@ from langflow.services.deps import (
 )
 from langflow.services.job_queue.service import JobQueueNotFoundError, JobQueueService
 from langflow.services.telemetry.schema import ComponentInputsPayload, ComponentPayload, PlaygroundPayload
-
-
-@runtime_checkable
-class _CancellableQueue(Protocol):
-    """Structural protocol for queues that expose an async ``cancel()`` hook.
-
-    Used by ``create_flow_response.on_disconnect`` to terminate background work
-    owned by the queue itself.  :class:`~langflow.services.job_queue.service.RedisQueueWrapper`
-    implements this so the wrapper's background fill task is cancelled on client
-    disconnect.  Plain ``asyncio.Queue`` does not have a ``cancel`` method and
-    so does not satisfy the protocol — those cases are covered by the separate
-    ``event_task.cancel()`` call in ``on_disconnect``.
-    """
-
-    async def cancel(self) -> None: ...
 
 
 def _log_component_input_telemetry(
@@ -149,11 +133,37 @@ async def get_flow_events_response(
     """Get events for a specific build job, either as a stream or single event."""
     try:
         main_queue, event_manager, event_task, _ = queue_service.get_queue_data(job_id)
+        # Refresh the polling-watchdog heartbeat for any client-driven access
+        # (polling and streaming both count as "client alive").  No-op for the
+        # in-memory queue or when the watchdog is disabled.
+        touch = getattr(queue_service, "touch_activity", None)
+        if touch is not None:
+            await touch(job_id)
         if event_delivery in (EventDeliveryType.STREAMING, EventDeliveryType.DIRECT):
             return await create_flow_response(
                 queue=main_queue,
                 event_manager=event_manager,
                 event_task=event_task,
+                queue_service=queue_service,
+                job_id=job_id,
+            )
+
+        if event_delivery != EventDeliveryType.POLLING:
+            # Defensive exhaustiveness check: if a new EventDeliveryType is added
+            # without wiring it up here, surface a clear error instead of silently
+            # treating it as polling.  Each delivery mode has different cross-worker
+            # guarantees (DIRECT/STREAMING use signal_cancel + heartbeat; POLLING
+            # uses the watchdog), so silent fallthrough hides real configuration
+            # bugs in multi-worker Redis setups.
+            supported = ", ".join(sorted(t.value for t in EventDeliveryType))
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"Unsupported event_delivery {event_delivery!r}. "
+                    f"Use one of: {supported}. "
+                    "For multi-worker Redis deployments, all three values are supported; "
+                    "set LANGFLOW_EVENT_DELIVERY to override the default."
+                ),
             )
 
         # Polling mode - get all available events
@@ -207,43 +217,89 @@ async def create_flow_response(
     queue: asyncio.Queue,
     event_manager: EventManager,
     event_task: asyncio.Task | None,
+    *,
+    queue_service: JobQueueService | None = None,
+    job_id: str | None = None,
 ) -> DisconnectHandlerStreamingResponse:
-    """Create a streaming response for the flow build process."""
+    """Create a streaming response for the flow build process.
 
-    async def consume_and_yield() -> AsyncIterator[str]:
+    When *queue_service* and *job_id* are provided and the service exposes a
+    ``signal_cancel`` method (RedisJobQueueService with cancel_channel_enabled),
+    a client disconnect on a non-owner worker (``event_task is None``) publishes
+    a cross-worker cancel so the producer worker stops emitting events promptly
+    instead of running the build to natural completion.
+    """
+    # Interval at which the heartbeat task refreshes the polling-watchdog
+    # activity key while the streaming response is open.  The heartbeat is
+    # INDEPENDENT of the event yield cadence so a quiet build (long graph
+    # step, slow LLM, no tokens for a while) keeps proving its client is
+    # alive and does not get reclaimed by the watchdog.
+    streaming_activity_refresh_s = 10.0
+    touch = getattr(queue_service, "touch_activity", None) if queue_service is not None and job_id is not None else None
+
+    async def _heartbeat() -> None:
+        # Strong reference is the local variable `heartbeat_task` below; this
+        # closure also keeps `touch` and `job_id` alive for the task's lifetime.
         while True:
             try:
-                event_id, value, put_time = await queue.get()
-                if value is None:
-                    break
-                get_time = time.time()
-                yield value.decode("utf-8")
-                await logger.adebug(f"Event {event_id} consumed in {get_time - put_time:.4f}s")
+                await asyncio.sleep(streaming_activity_refresh_s)
+            except asyncio.CancelledError:
+                return
+            try:
+                await touch(job_id)  # type: ignore[misc]  # guarded by `if touch is not None` at task creation
+            except asyncio.CancelledError:
+                return
             except Exception as exc:  # noqa: BLE001
-                await logger.aexception(f"Error consuming event: {exc}")
-                break
+                # touch_activity already counts errors; a heartbeat hiccup must
+                # not crash the streaming response.  Debug-log and continue.
+                await logger.adebug(f"streaming heartbeat: touch_activity failed for {job_id}: {exc}")
+
+    heartbeat_task: asyncio.Task | None = (
+        asyncio.create_task(_heartbeat(), name=f"stream-heartbeat-{job_id}") if touch is not None else None
+    )
+
+    def _cancel_heartbeat() -> None:
+        if heartbeat_task is not None and not heartbeat_task.done():
+            heartbeat_task.cancel()
+
+    async def consume_and_yield() -> AsyncIterator[str]:
+        try:
+            while True:
+                try:
+                    event_id, value, put_time = await queue.get()
+                    if value is None:
+                        break
+                    get_time = time.time()
+                    yield value.decode("utf-8")
+                    await logger.adebug(f"Event {event_id} consumed in {get_time - put_time:.4f}s")
+                except Exception as exc:  # noqa: BLE001
+                    await logger.aexception(f"Error consuming event: {exc}")
+                    break
+        finally:
+            # Natural stream end (sentinel reached) → stop heartbeating.
+            _cancel_heartbeat()
 
     async def on_disconnect() -> None:
         logger.debug("Client disconnected, closing tasks")
+        _cancel_heartbeat()
         if event_task is not None:
             event_task.cancel()
-        else:
-            # Known limitation: cross-worker passive disconnect cannot be propagated.
-            # When this worker does not own the build task (event_task is None), there
-            # is no in-process handle to cancel the producer.  The producer worker will
-            # continue emitting events into the queue until the build completes naturally.
-            # Proper cross-worker cancellation would require a Redis side-channel
-            # (e.g. pubsub or a langflow:cancel:<job_id> key) that the build loop polls
-            # periodically.  Until that is implemented, log a warning so the silent
-            # no-op is at least observable in logs.
-            logger.warning(
-                "Client disconnected but no local event_task found — "
-                "this worker does not own the build task. "
-                "The producer will keep running until the build finishes naturally. "
-                "Cross-worker passive-disconnect cancellation is not yet implemented."
-            )
-        if isinstance(queue, _CancellableQueue):
-            await queue.cancel()
+        elif queue_service is not None and job_id is not None:
+            # Cross-worker passive disconnect: publish a cancel signal so the
+            # owning worker stops emitting events instead of running to natural
+            # completion. signal_cancel is a no-op when the side-channel is
+            # disabled or the backend is the in-memory queue.
+            signal = getattr(queue_service, "signal_cancel", None)
+            if signal is not None:
+                try:
+                    await signal(job_id)
+                except Exception as exc:  # noqa: BLE001
+                    await logger.awarning(f"Cross-worker disconnect: signal_cancel for {job_id} failed: {exc}")
+        queue_cancel = getattr(queue, "cancel", None)
+        if queue_cancel is not None:
+            maybe_coro = queue_cancel()
+            if asyncio.iscoroutine(maybe_coro):
+                await maybe_coro
         event_manager.on_end(data={})
 
     return DisconnectHandlerStreamingResponse(
@@ -601,7 +657,10 @@ async def generate_flow_events(
         try:
             await asyncio.gather(*tasks)
         except asyncio.CancelledError:
-            background_tasks.add_task(graph.end_all_traces_in_context())
+            # background_tasks is already drained after the POST /build response
+            # is sent; add_task() is silently dropped here.  Use create_task()
+            # so the trace cleanup runs independently of background_tasks lifecycle.
+            asyncio.create_task(graph.end_all_traces_in_context()())
             raise
         except Exception as e:
             await logger.aerror(f"Error building vertices: {e}")
@@ -667,14 +726,26 @@ async def cancel_flow_build(
     _, _, event_task, _ = queue_service.get_queue_data(job_id)
 
     if event_task is None:
-        # Cross-worker path: the job is owned by another process. We have no local task
-        # to cancel, so the build continues unaffected. Return False so callers know the
-        # cancellation did not take effect rather than reporting a false success.
-        await logger.awarning(
-            f"No event task found for job_id {job_id} — likely owned by another worker. "
-            "Cross-worker cancellation is not supported; the build will continue."
-        )
-        return False
+        # Cross-worker cancel: this worker doesn't own the build task.  If the
+        # queue service supports a cancel side-channel (RedisJobQueueService with
+        # cancel_channel_enabled=True), publish there so the owning worker can
+        # cancel locally.  Falls back to a no-op for the in-memory queue.
+        signal = getattr(queue_service, "signal_cancel", None)
+        if signal is not None:
+            try:
+                receivers = await signal(job_id)
+            except Exception as exc:  # noqa: BLE001
+                # Redis publish failed; the marker isn't reliable either.  Surface
+                # this so the client can retry rather than silently no-op.
+                await logger.aerror(f"signal_cancel for {job_id} failed: {exc}")
+                return False
+            # A return of 0 is not a failure: the persistent marker key was also
+            # set, so a worker that picks up the job later will still apply the
+            # cancel during its start_job marker check.
+            await logger.ainfo(f"Cross-worker cancel signaled for job_id {job_id} (reached {receivers} subscriber(s))")
+            return True
+        await logger.awarning(f"No event task found for job_id {job_id}")
+        return True  # Nothing to cancel is still a success
 
     if event_task.done():
         await logger.ainfo(f"Task for job_id {job_id} is already completed")
@@ -684,8 +755,9 @@ async def cancel_flow_build(
     task_before_cleanup = event_task
 
     try:
-        # Perform cleanup using the queue service
-        await queue_service.cleanup_job(job_id)
+        # Perform cancel using the queue service so backends can preserve any
+        # backend-specific end-of-stream guarantees before resource cleanup.
+        await queue_service.cancel_job(job_id)
     except asyncio.CancelledError:
         # Check if the task was actually cancelled
         if task_before_cleanup.cancelled():
