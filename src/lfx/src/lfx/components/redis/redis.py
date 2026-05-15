@@ -1,5 +1,3 @@
-from pathlib import Path
-
 from langchain_community.vectorstores.redis import Redis
 from langchain_text_splitters import CharacterTextSplitter
 
@@ -50,7 +48,6 @@ class RedisVectorStoreComponent(LCVectorStoreComponent):
                 documents.append(_input.to_lc_document())
             else:
                 documents.append(_input)
-        Path("docuemnts.txt").write_text(str(documents), encoding="utf-8")
 
         if not documents:
             if self.schema is None:

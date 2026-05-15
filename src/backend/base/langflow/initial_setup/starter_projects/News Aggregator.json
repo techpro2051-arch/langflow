@@ -1813,7 +1813,7 @@
                   },
                   {
                     "name": "boto3",
-                    "version": "1.40.61"
+                    "version": "1.42.95"
                   },
                   {
                     "name": "googleapiclient",
