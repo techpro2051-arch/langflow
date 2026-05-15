@@ -108923,7 +108923,7 @@
                 },
                 {
                   "name": "supabase",
-                  "version": "2.25.1"
+                  "version": "2.30.0"
                 },
                 {
                   "name": "lfx",
@@ -120550,6 +120550,6 @@
     "num_components": 363,
     "num_modules": 99
   },
-  "sha256": "562fb734fff037792e047a2c67f4f5c0277172dfd1289e8b1519b97c3ad721c0",
+  "sha256": "76b20e000aae461c552289522c39b4a7fea1b309f4e3ea5eb19975df743c159a",
   "version": "0.5.0"
 }
