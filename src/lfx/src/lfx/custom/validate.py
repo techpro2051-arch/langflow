@@ -4,12 +4,9 @@ import importlib
 import sys
 import warnings
 from types import FunctionType
-from typing import Optional, Union
 
-from langchain_core._api.deprecation import LangChainDeprecationWarning
 from pydantic import ValidationError
 
-from lfx.field_typing.constants import CUSTOM_COMPONENT_SUPPORTED_TYPES, DEFAULT_IMPORT_STRING
 from lfx.log.logger import logger
 
 _LANGFLOW_IS_INSTALLED = False
@@ -18,6 +15,44 @@ with contextlib.suppress(ImportError):
     import langflow  # noqa: F401
 
     _LANGFLOW_IS_INSTALLED = True
+
+
+# Migration aid: maps lfx names that *used* to be auto-injected into custom-
+# component scope (via the now-removed DEFAULT_IMPORT_STRING preamble) to the
+# module the user should import them from. Consulted only by the NameError
+# handler in ``create_class`` to produce an actionable hint. Pure static data
+# — never exec'd, no langchain/lfx imports triggered, zero cold-start cost.
+_LEGACY_LFX_IMPORT_HINTS: dict[str, str] = {
+    # lfx.io inputs/outputs
+    "BoolInput": "lfx.io",
+    "CodeInput": "lfx.io",
+    "DataInput": "lfx.io",
+    "DictInput": "lfx.io",
+    "DropdownInput": "lfx.io",
+    "FileInput": "lfx.io",
+    "FloatInput": "lfx.io",
+    "HandleInput": "lfx.io",
+    "IntInput": "lfx.io",
+    "JSONInput": "lfx.io",
+    "LinkInput": "lfx.io",
+    "MessageInput": "lfx.io",
+    "MessageTextInput": "lfx.io",
+    "MultilineInput": "lfx.io",
+    "MultilineSecretInput": "lfx.io",  # pragma: allowlist secret
+    "MultiselectInput": "lfx.io",
+    "NestedDictInput": "lfx.io",
+    "Output": "lfx.io",
+    "PromptInput": "lfx.io",
+    "SecretStrInput": "lfx.io",  # pragma: allowlist secret
+    "SliderInput": "lfx.io",
+    "StrInput": "lfx.io",
+    "TableInput": "lfx.io",
+    # lfx.schema
+    "Data": "lfx.schema.data",
+    "JSON": "lfx.schema.data",
+    "DataFrame": "lfx.schema.dataframe",
+    "Table": "lfx.schema.dataframe",
+}
 
 
 def add_type_ignores() -> None:
@@ -267,27 +302,70 @@ def create_class(code, class_name):
         "from langflow.custom import CustomComponent",
     )
 
-    code = DEFAULT_IMPORT_STRING + "\n" + code
     try:
         module = ast.parse(code)
         exec_globals = prepare_global_scope(module)
-
-        future_imports = [n for n in module.body if isinstance(n, ast.ImportFrom) and n.module == "__future__"]
-        class_code = extract_class_code(module, class_name)
-        compiled_class = compile_class_code(class_code, future_imports)
-
-        return build_class_constructor(compiled_class, exec_globals, class_name)
+        # ``prepare_global_scope`` already exec'd the class definition into
+        # ``exec_globals``. Mirror imported modules into our own globals so
+        # subsequent executions share them (preserved from the prior
+        # ``build_class_constructor`` side-effect).
+        # TODO: scope this to a contained mapping. Right now every dynamically
+        # created component permanently injects its imported modules into
+        # ``lfx.custom.validate``'s module globals; over a long-running server
+        # with many user components this can grow unbounded and shadow names.
+        for name, value in exec_globals.items():
+            if isinstance(value, type(importlib)):
+                globals()[name] = value
+        return exec_globals[class_name]
 
     except SyntaxError as e:
         msg = f"Syntax error in code: {e!s}"
         raise ValueError(msg) from e
     except NameError as e:
-        msg = f"Name error (possibly undefined variable): {e!s}"
+        missing = getattr(e, "name", None)
+        module = _LEGACY_LFX_IMPORT_HINTS.get(missing) if missing else None
+        if module is None and missing:
+            # Lazy fallback to langchain symbols so we don't pull names.py at
+            # module import. The error path is cold by definition; cost here
+            # is irrelevant.
+            from lfx.field_typing.names import LANGCHAIN_SYMBOLS
+
+            symbol = LANGCHAIN_SYMBOLS.get(missing)
+            if symbol is not None:
+                module = symbol[0]
+        # Cover both cases: the user forgot the import line entirely, AND the
+        # case where they have the line but the underlying package is broken
+        # (proxy resolution side-effects can surface as a NameError on a later
+        # access even when the import statement parsed). The hint avoids
+        # blaming the user for a missing line they already have.
+        hint = (
+            f" If not already imported, add `from {module} import {missing}` to your "
+            f"component code; if already imported, verify that '{module}' is installed "
+            f"and importable in this environment."
+            if module
+            else ""
+        )
+        msg = f"Name error (possibly undefined variable): {e!s}.{hint}"
         raise ValueError(msg) from e
     except ValidationError as e:
         messages = [error["msg"].split(",", 1) for error in e.errors()]
         error_message = "\n".join([message[1] if len(message) > 1 else message[0] for message in messages])
         raise ValueError(error_message) from e
+    except (ImportError, ModuleNotFoundError) as e:
+        # Surface lazy-proxy resolution failures (and any other import-time
+        # error raised during class-body exec, decorators, or class-level
+        # instantiations) distinctly from the generic catch-all below. Without
+        # this branch the user sees "Error creating class. ImportError(...)"
+        # with no signal that the fix is a package install / environment
+        # repair rather than a code typo.
+        missing_module = getattr(e, "name", None)
+        install_hint = (
+            f" Ensure the '{missing_module}' package is installed and importable in this environment."
+            if missing_module
+            else ""
+        )
+        msg = f"Import error while creating class: {e!s}.{install_hint}"
+        raise ValueError(msg) from e
     except Exception as e:
         msg = f"Error creating class. {type(e).__name__}({e!s})."
         raise ValueError(msg) from e
@@ -309,11 +387,12 @@ def create_type_ignore_class():
 def _import_module_with_warnings(module_name):
     """Import module with appropriate warning suppression."""
     if "langchain" in module_name:
+        from langchain_core._api.deprecation import LangChainDeprecationWarning
+
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", LangChainDeprecationWarning)
             return importlib.import_module(module_name)
-    else:
-        return importlib.import_module(module_name)
+    return importlib.import_module(module_name)
 
 
 def _resolve_attribute(imported_module, module_name, attr_name):
@@ -340,10 +419,21 @@ def _resolve_attribute(imported_module, module_name, attr_name):
 
 
 def _handle_module_attributes(imported_module, node, module_name, exec_globals):
-    """Handle importing specific attributes from a module."""
+    """Bind names from `from <module_name> import ...` into `exec_globals`.
+
+    Honors `alias.asname` (`from X import Y as Z` binds Z, not Y) and expands `*` to the
+    module's public surface (its `__all__` if defined, otherwise every non-underscore attr).
+    """
     for alias in node.names:
-        key = alias.asname or alias.name
-        exec_globals[key] = _resolve_attribute(imported_module, module_name, alias.name)
+        if alias.name == "*":
+            public_names = getattr(imported_module, "__all__", None)
+            if public_names is None:
+                public_names = [name for name in dir(imported_module) if not name.startswith("_")]
+            for name in public_names:
+                exec_globals[name] = _resolve_attribute(imported_module, module_name, name)
+            continue
+        binding_name = alias.asname or alias.name
+        exec_globals[binding_name] = _resolve_attribute(imported_module, module_name, alias.name)
 
 
 class _MissingModulePlaceholder:
@@ -380,100 +470,381 @@ def _get_module_fallbacks(module_name: str) -> list[str]:
     return names
 
 
-def prepare_global_scope(module):
-    """Prepares the global scope with necessary imports from the provided code module.
+# Sentinel for the resolution cache; distinguishes "not yet resolved" from a legitimately
+# resolved `None` (e.g. `from some_module import some_optional_constant` where the value is None).
+_UNSET: object = object()
 
-    Args:
-        module: AST parsed module
 
-    Returns:
-        Dictionary representing the global scope with imported modules
+class _LazyImportProxy:
+    """Stand-in object placed in exec_globals that resolves its underlying import on first use.
 
-    Raises:
-        ModuleNotFoundError: If a module is not found in the code
+    CPython bypasses `__missing__` / `__getitem__` on dict subclasses for name lookups at
+    class-body scope (see CPython #33128), so the lazy mechanism cannot live on the globals
+    dict itself. Instead each deferred name is bound to a proxy instance that triggers the
+    real importlib.import_module() the first time something actually touches it through one
+    of the explicitly-forwarded dunders (attribute access, call, subclass-base, isinstance
+    rhs, iteration). Untouched dunders (truthiness, len, hash, equality, ...) remain on the
+    proxy itself; the proxy is intentionally not a transparent wrapper.
+
+    Two shapes are supported:
+      - `attr_name=None`: `import X` / `import X as Y` -- the proxy resolves to the bound
+        module object (top-level package for plain `import X.Y.Z`, the leaf otherwise).
+      - `attr_name=str`: `from X import Y` / `from X import Y as Z` -- resolves to
+        `getattr(importlib.import_module(module_name), attr_name)` with the same
+        `_resolve_attribute` / `_get_module_fallbacks` semantics as the eager path.
     """
-    exec_globals = globals().copy()
-    imports = []
-    import_froms = []
-    future_imports = []
-    definitions = []
 
-    for node in module.body:
-        if isinstance(node, ast.Import):
-            imports.append(node)
-        elif isinstance(node, ast.ImportFrom) and node.module == "__future__":
-            # __future__ imports are compiler directives — collect separately
-            future_imports.append(node)
-        elif isinstance(node, ast.ImportFrom) and node.module is not None:
-            import_froms.append(node)
-        elif isinstance(node, ast.ClassDef | ast.FunctionDef | ast.Assign | ast.AnnAssign):
-            definitions.append(node)
+    __slots__ = ("_attr_name", "_is_module_binding", "_module_name", "_resolved", "_top_level")
 
-    for node in imports:
-        for alias in node.names:
-            module_name = alias.name
+    def __init__(self, module_name: str, attr_name: str | None, *, is_module_binding: bool, top_level: bool) -> None:
+        # `object.__setattr__` bypasses our own `__getattr__` machinery, which delegates to
+        # `_resolve()` and would crash before construction completes.
+        object.__setattr__(self, "_module_name", module_name)
+        object.__setattr__(self, "_attr_name", attr_name)
+        object.__setattr__(self, "_is_module_binding", is_module_binding)
+        object.__setattr__(self, "_top_level", top_level)
+        object.__setattr__(self, "_resolved", _UNSET)
 
-            module_obj = None
-            for name in _get_module_fallbacks(module_name):
-                try:
-                    module_obj = importlib.import_module(name)
-                    break
-                except ModuleNotFoundError:
-                    continue
+    def _resolve(self):
+        resolved = object.__getattribute__(self, "_resolved")
+        if resolved is not _UNSET:
+            return resolved
 
-            if module_obj is None:
-                if sys.platform == "win32":
-                    # Some C-extension packages (e.g. jq) have no Windows
-                    # wheels.  Insert a lazy placeholder so that class creation
-                    # succeeds and update_build_config can run.  Any real usage
-                    # of the module at runtime will raise ModuleNotFoundError.
-                    variable_name = alias.asname or module_name.split(".")[0]
-                    exec_globals[variable_name] = _MissingModulePlaceholder(module_name)
-                    logger.debug("Module '%s' unavailable on Windows — inserted placeholder", module_name)
-                    continue
-                # On other platforms the package should be installable, so
-                # raise to surface the real error.
-                module_obj = importlib.import_module(module_name)
+        module_name = object.__getattribute__(self, "_module_name")
+        attr_name = object.__getattribute__(self, "_attr_name")
+        is_module_binding = object.__getattribute__(self, "_is_module_binding")
+        top_level = object.__getattribute__(self, "_top_level")
 
-            # Determine the variable name
-            if alias.asname:
-                # For aliased imports like "import yfinance as yf", use the imported module directly
-                variable_name = alias.asname
-                exec_globals[variable_name] = module_obj
+        try:
+            if is_module_binding:
+                # "import X" / "import X as Y" / "import X.Y.Z"
+                last_error: ModuleNotFoundError | None = None
+                module_obj = None
+                for candidate in _get_module_fallbacks(module_name):
+                    try:
+                        module_obj = importlib.import_module(candidate)
+                        break
+                    except ModuleNotFoundError as exc:
+                        last_error = exc
+                        continue
+
+                if module_obj is None:
+                    if sys.platform == "win32":
+                        placeholder = _MissingModulePlaceholder(module_name)
+                        object.__setattr__(self, "_resolved", placeholder)
+                        logger.debug("Module '%s' unavailable on Windows; inserted placeholder", module_name)
+                        return placeholder
+                    # Non-Windows: surface the real error from the last candidate so the
+                    # traceback names the package that actually failed (not just the canonical name).
+                    if last_error is not None:
+                        raise last_error
+                    msg = f"Module {module_name} not found. Please install it and try again"
+                    raise ModuleNotFoundError(msg)
+
+                if top_level:
+                    top = module_name.split(".")[0]
+                    resolved = sys.modules.get(top, module_obj)
+                else:
+                    resolved = module_obj
             else:
-                # For dotted imports like "urllib.request", set the variable to the top-level package.
-                # importlib.import_module returns the *leaf* module, but Python's import statement
-                # binds the top-level package name. Retrieve it from sys.modules instead.
-                variable_name = module_name.split(".")[0]
-                exec_globals[variable_name] = sys.modules.get(variable_name, module_obj)
+                # "from X import Y" -- reuse the eager-path helpers so fallbacks stay identical.
+                last_error = None
+                imported_module = None
+                resolved_module_name = module_name
+                for candidate in _get_module_fallbacks(module_name):
+                    try:
+                        imported_module = _import_module_with_warnings(candidate)
+                        resolved_module_name = candidate
+                        break
+                    except ModuleNotFoundError as exc:
+                        last_error = exc
+                        continue
 
-    for node in import_froms:
-        module_names_to_try = _get_module_fallbacks(node.module)
+                if imported_module is None:
+                    if last_error is not None:
+                        raise last_error
+                    msg = f"Module {module_name} not found. Please install it and try again"
+                    raise ModuleNotFoundError(msg)
 
-        success = False
-        last_error = None
+                resolved = _resolve_attribute(imported_module, resolved_module_name, attr_name)
+        except (ImportError, AttributeError):
+            # Deferred imports surface their failure at first use, not at parse time. The
+            # exception itself is correct, but the traceback points at the user's usage
+            # site (e.g. `agent.from_agent_and_tools(...)`) rather than at the originating
+            # `from X import Y` line. Log the target name so debugging has a starting point;
+            # let the exception propagate unchanged. Logging itself must never replace the
+            # real exception, so any failure inside the logger is swallowed.
+            target = f"{module_name}.{attr_name}" if attr_name else module_name
+            log_exception = getattr(logger, "exception", None)
+            if callable(log_exception):
+                # Diagnostic logging only — must never replace the real import failure.
+                with contextlib.suppress(Exception):
+                    log_exception("Deferred import of '%s' failed at first use", target)
+            raise
 
-        for module_name in module_names_to_try:
+        object.__setattr__(self, "_resolved", resolved)
+        return resolved
+
+    # The dunders below must be defined explicitly because Python looks up special methods
+    # on the *type*, not via `__getattr__` on the instance — so a missing `__call__` on the
+    # class would not delegate to the resolved object even if `_resolve()` returned a callable.
+    # Each entry forwards an access pattern actually exercised by component code.
+
+    def __mro_entries__(self, bases):
+        # Invoked when the proxy appears in a class's `bases` tuple, so `class Foo(LazyName):`
+        # resolves the proxy at class-creation time and the generated class inherits from the
+        # real target rather than from the proxy.
+        return (self._resolve(),)
+
+    def __call__(self, *args, **kwargs):
+        return self._resolve()(*args, **kwargs)
+
+    def __getattr__(self, name: str):
+        return getattr(self._resolve(), name)
+
+    def __instancecheck__(self, instance):
+        # Only fires when the proxy is the *right-hand side* of `isinstance(x, proxy)`.
+        # `isinstance(proxy_instance, RealClass)` does NOT trigger this — it inspects
+        # `type(proxy_instance)`, which is `_LazyImportProxy`.
+        return isinstance(instance, self._resolve())
+
+    def __subclasscheck__(self, subclass):
+        # Symmetric to __instancecheck__: only fires when the proxy is the rhs of
+        # `issubclass(cls, proxy)`.
+        return issubclass(subclass, self._resolve())
+
+    def __iter__(self):
+        return iter(self._resolve())
+
+    def __getitem__(self, item):
+        return self._resolve()[item]
+
+    def __or__(self, other):
+        return self._resolve() | other
+
+    def __ror__(self, other):
+        return other | self._resolve()
+
+    def __repr__(self) -> str:
+        # Intentionally does NOT resolve — useful for logging while debugging the lazy path
+        # without forcing every `repr()` to import the underlying module.
+        module_name = object.__getattribute__(self, "_module_name")
+        attr_name = object.__getattribute__(self, "_attr_name")
+        target = f"{module_name}.{attr_name}" if attr_name else module_name
+        return f"<_LazyImportProxy {target}>"
+
+
+class _LazyExecGlobals(dict):
+    """Globals mapping for `prepare_global_scope` that holds deferred imports as `_LazyImportProxy` values.
+
+    Nominal subclass of `dict` (no behavioral overrides on lookup) because CPython bypasses
+    `__missing__` / `__getitem__` on dict subclasses for name lookups at class-body scope
+    (CPython #33128). The laziness therefore lives in the *values* (proxies bound by
+    `prepare_global_scope` for each deferred `import` / `from X import Y` node), not the
+    container. `importlib.import_module(...)` only fires on first real use of a proxy
+    (attribute access, call, class base, isinstance rhs, iteration). Components that never
+    reference `AgentExecutor` never import `langchain_classic.agents`, so transformers and
+    torch never load on paths that do not need them.
+
+    The class also serves as a marker type for tests that want to assert
+    `prepare_global_scope` returned a lazy mapping rather than a plain dict.
+
+    Star imports (`from X import *`) are still resolved eagerly because they depend on the
+    full module namespace, matching the pre-existing semantics.
+    """
+
+    def __init__(self, base: dict | None = None) -> None:
+        super().__init__(base or {})
+
+    def copy(self) -> "_LazyExecGlobals":
+        # `dict.copy()` returns a plain `dict`, which would silently strip the marker type.
+        # Preserve it so callers that copy `exec_globals` (e.g. for nested exec scopes) keep
+        # the laziness contract intact.
+        return _LazyExecGlobals(self)
+
+
+# Module prefixes whose imports we defer. These are the heavy langchain entrypoints that
+# (transitively) pull transformers + torch. Names bound from these modules are only used
+# as types/callables in component code, never as constants passed to Pydantic validators,
+# so the proxy stand-in is safe. All other modules (lfx.*, pydantic, stdlib, ...) resolve
+# eagerly to preserve existing behavior for string constants and other non-proxyable uses.
+_LAZY_MODULE_PREFIXES: tuple[str, ...] = (
+    "langchain",
+    "langchain_core",
+    "langchain_classic",
+    "langchain_text_splitters",
+    "langchain_community",
+)
+
+
+def _should_defer_module(module_name: str) -> bool:
+    """Return True if imports from `module_name` should go through `_LazyImportProxy`.
+
+    Only langchain-family modules are deferred. Lazy proxies are incompatible with strict
+    Pydantic type validation on string / enum constants, and non-langchain imports from
+    `DEFAULT_IMPORT_STRING` (lfx.io, lfx.schema.*) are cheap to load eagerly.
+    """
+    top = module_name.split(".", 1)[0]
+    return top in _LAZY_MODULE_PREFIXES
+
+
+def _eager_import(node: ast.Import, exec_globals: dict) -> None:
+    """Eager fallback for `import X` / `import X.Y.Z` / `import X as Y` nodes."""
+    for alias in node.names:
+        module_name = alias.name
+
+        module_obj = None
+        for candidate in _get_module_fallbacks(module_name):
             try:
-                imported_module = _import_module_with_warnings(module_name)
-                _handle_module_attributes(imported_module, node, module_name, exec_globals)
-
-                success = True
+                module_obj = importlib.import_module(candidate)
                 break
-
-            except ModuleNotFoundError as e:
-                last_error = e
+            except ModuleNotFoundError:
                 continue
 
-        if not success:
-            # Re-raise the last error to preserve the actual missing module information
-            if last_error:
-                raise last_error
-            msg = f"Module {node.module} not found. Please install it and try again"
-            raise ModuleNotFoundError(msg)
+        if module_obj is None:
+            if sys.platform == "win32":
+                variable_name = alias.asname or module_name.split(".")[0]
+                exec_globals[variable_name] = _MissingModulePlaceholder(module_name)
+                logger.debug("Module '%s' unavailable on Windows; inserted placeholder", module_name)
+                continue
+            module_obj = importlib.import_module(module_name)
 
-    if definitions:
-        # Prepend __future__ imports so compiler directives (e.g. PEP 563 annotations) take effect
+        if alias.asname:
+            exec_globals[alias.asname] = module_obj
+        else:
+            variable_name = module_name.split(".")[0]
+            exec_globals[variable_name] = sys.modules.get(variable_name, module_obj)
+
+
+def _eager_import_from(node: ast.ImportFrom, exec_globals: dict) -> None:
+    """Eager fallback for `from X import Y` nodes."""
+    module_names_to_try = _get_module_fallbacks(node.module)
+
+    last_error: ModuleNotFoundError | None = None
+    for candidate in module_names_to_try:
+        try:
+            imported_module = _import_module_with_warnings(candidate)
+            _handle_module_attributes(imported_module, node, candidate, exec_globals)
+        except ModuleNotFoundError as exc:
+            last_error = exc
+            continue
+        else:
+            return
+
+    if last_error is not None:
+        raise last_error
+    msg = f"Module {node.module} not found. Please install it and try again"
+    raise ModuleNotFoundError(msg)
+
+
+def prepare_global_scope(module):
+    """Prepares the global scope for the provided code module with lazy langchain imports.
+
+    Walks `module.body` once for `Import` / `ImportFrom` nodes (binding either a
+    `_LazyImportProxy` or a real object into `exec_globals` per alias), then executes class /
+    function / assignment definitions against that scope. For imports whose module is in
+    `_LAZY_MODULE_PREFIXES` (langchain family), the proxy defers
+    `importlib.import_module(...)` to first real use. For all other imports, resolution is
+    eager to preserve backward-compat with strict Pydantic validators and other call sites
+    that expect real objects (e.g. string constants from `lfx.utils.constants`).
+
+    Star imports (`from X import *`) always resolve eagerly because they require the full
+    module namespace. The Windows `_MissingModulePlaceholder` path is preserved for both
+    eager and lazy branches.
+
+    Args:
+        module: AST parsed module.
+
+    Returns:
+        `_LazyExecGlobals` mapping suitable for passing to `exec(compiled_code, exec_globals)`.
+
+    Raises:
+        ModuleNotFoundError: If an eagerly-resolved module is missing. Lazy imports surface
+            their error at first use of the proxy instead.
+    """
+    # Seed the exec namespace with this module's globals so helpers referenced from
+    # `DEFAULT_IMPORT_STRING` (e.g. typing aliases) are visible to the compiled class body.
+    exec_globals = _LazyExecGlobals(globals())
+    future_imports = []
+
+    for node in module.body:
+        # ``from __future__ import …`` directives must remain in the AST passed to
+        # compile() — they are compile-time pragmas (e.g. PEP 563 ``annotations``),
+        # not runtime imports. Components relying on lazy annotation evaluation
+        # (``-> list[Tool]`` with ``Tool`` only under TYPE_CHECKING) would NameError
+        # at class-body time without this.
+        if isinstance(node, ast.ImportFrom) and node.module == "__future__":
+            future_imports.append(node)
+            continue
+        if isinstance(node, ast.Import):
+            # Each alias on a single `import` node decides independently whether to defer.
+            lazy_aliases = [a for a in node.names if _should_defer_module(a.name)]
+            eager_aliases = [a for a in node.names if not _should_defer_module(a.name)]
+
+            for alias in lazy_aliases:
+                module_name = alias.name
+                if alias.asname:
+                    exec_globals[alias.asname] = _LazyImportProxy(
+                        module_name,
+                        None,
+                        is_module_binding=True,
+                        top_level=False,
+                    )
+                else:
+                    variable_name = module_name.split(".")[0]
+                    exec_globals[variable_name] = _LazyImportProxy(
+                        module_name,
+                        None,
+                        is_module_binding=True,
+                        top_level=True,
+                    )
+
+            if eager_aliases:
+                _eager_import(ast.Import(names=eager_aliases), exec_globals)
+
+        elif isinstance(node, ast.ImportFrom) and node.module is not None:
+            # Star imports bypass the lazy map entirely; they always resolve eagerly.
+            if any(alias.name == "*" for alias in node.names):
+                _eager_import_from(node, exec_globals)
+                continue
+
+            if _should_defer_module(node.module):
+                for alias in node.names:
+                    binding_name = alias.asname or alias.name
+                    exec_globals[binding_name] = _LazyImportProxy(
+                        node.module,
+                        alias.name,
+                        is_module_binding=False,
+                        top_level=False,
+                    )
+            else:
+                _eager_import_from(node, exec_globals)
+
+    # Class / function / assignment definitions still execute now. Non-langchain name
+    # references resolve eagerly against the already-populated exec_globals; langchain
+    # references resolve through `_LazyImportProxy` on first real use.
+    definitions = [
+        node for node in module.body if isinstance(node, ast.ClassDef | ast.FunctionDef | ast.Assign | ast.AnnAssign)
+    ]
+
+    # Ensure `from __future__ import annotations` (PEP 563) is always active so that
+    # type annotations in class bodies are stored as strings rather than evaluated eagerly.
+    # Without this, `SomeProxiedType | None` in a field annotation would call `__or__` on
+    # the `_LazyImportProxy` at class-construction time and raise TypeError.
+    has_future_annotations = any(any(alias.name == "annotations" for alias in node.names) for node in future_imports)
+    if not has_future_annotations:
+        future_imports.insert(
+            0,
+            ast.fix_missing_locations(
+                ast.ImportFrom(
+                    module="__future__",
+                    names=[ast.alias(name="annotations")],
+                    level=0,
+                )
+            ),
+        )
+
+    if definitions or future_imports:
         combined_module = ast.Module(body=future_imports + definitions, type_ignores=[])
         compiled_code = compile(combined_module, "<string>", "exec")
         exec(compiled_code, exec_globals)
@@ -481,6 +852,10 @@ def prepare_global_scope(module):
     return exec_globals
 
 
+# Kept for external callers (re-exported via ``from lfx.custom.validate import *``
+# in langflow.utils.validate / langflow.custom.validate). ``create_class`` no
+# longer goes through these — ``prepare_global_scope`` already exec's the
+# class into ``exec_globals``, so the chain below is redundant work.
 def extract_class_code(module, class_name):
     """Extracts the AST node for the specified class from the module.
 
@@ -497,18 +872,16 @@ def extract_class_code(module, class_name):
     return class_code
 
 
-def compile_class_code(class_code, future_imports=None):
+def compile_class_code(class_code):
     """Compiles the AST node of a class into a code object.
 
     Args:
         class_code: AST node of the class
-        future_imports: Optional list of __future__ ImportFrom nodes to prepend as compiler directives
 
     Returns:
         Compiled code object of the class
     """
-    body = (future_imports or []) + [class_code]
-    return compile(ast.Module(body=body, type_ignores=[]), "<string>", "exec")
+    return compile(ast.Module(body=[class_code], type_ignores=[]), "<string>", "exec")
 
 
 def build_class_constructor(compiled_class, exec_globals, class_name):
@@ -535,36 +908,6 @@ def build_class_constructor(compiled_class, exec_globals, class_name):
         return exec_globals[class_name]
 
     return build_custom_class()
-
-
-# TODO: Remove this function
-def get_default_imports(code_string):
-    """Returns a dictionary of default imports for the dynamic class constructor."""
-    default_imports = {
-        "Optional": Optional,
-        "List": list,
-        "Dict": dict,
-        "Union": Union,
-    }
-    langflow_imports = list(CUSTOM_COMPONENT_SUPPORTED_TYPES.keys())
-    necessary_imports = find_names_in_code(code_string, langflow_imports)
-    langflow_module = importlib.import_module("lfx.field_typing")
-    default_imports.update({name: getattr(langflow_module, name) for name in necessary_imports})
-
-    return default_imports
-
-
-def find_names_in_code(code, names):
-    """Finds if any of the specified names are present in the given code string.
-
-    Args:
-        code: The source code as a string.
-        names: A list of names to check for in the code.
-
-    Returns:
-        A set of names that are found in the code.
-    """
-    return {name for name in names if name in code}
 
 
 def extract_function_name(code):
