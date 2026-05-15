@@ -8,6 +8,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import DeleteConfirmationModal from "@/modals/deleteConfirmationModal";
 import type { MemoryDetailsHeaderProps } from "../types";
+import { MemoryAutoCaptureToggle } from "./MemoryAutoCaptureToggle";
 
 export function MemoryDetailsHeader({
   memory,
@@ -124,20 +125,10 @@ export function MemoryDetailsHeader({
           </DropdownMenu>
         )}
 
-        <Button
-          variant={memory.is_active ? "primary" : "outline"}
-          size="sm"
-          onClick={() => handleToggleActive((prevIsActive) => !prevIsActive)}
-          aria-pressed={memory.is_active}
-          aria-label="Toggle auto-capture"
-          className="gap-2"
-        >
-          <IconComponent
-            name={memory.is_active ? "ToggleRight" : "ToggleLeft"}
-            className="h-4 w-4"
-          />
-          Auto-capture
-        </Button>
+        <MemoryAutoCaptureToggle
+          isActive={memory.is_active}
+          onToggle={handleToggleActive}
+        />
 
         <DeleteConfirmationModal
           description={`memory "${memory.name}"`}

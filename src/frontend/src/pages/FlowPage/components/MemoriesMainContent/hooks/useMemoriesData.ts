@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 import type {
   MemoryDocumentItem,
   MemoryInfo,
@@ -22,6 +23,7 @@ export function useMemoriesData({
   onSelectMemory,
 }: UseMemoriesDataProps) {
   const { setErrorData, setSuccessData } = useAlertStore();
+  const { t } = useTranslation();
 
   const [memoriesSearch, setMemoriesSearch] = useState("");
   const [createModalOpen, setCreateModalOpen] = useState(false);
@@ -121,6 +123,13 @@ export function useMemoriesData({
     useAutoCaptureDebouncedToggle({
       memory,
       updateMemoryMutation,
+      onToggleSuccess: (nextIsActive) =>
+        setSuccessData({
+          title: nextIsActive
+            ? t("memories.autoCapture.toastEnabled")
+            : t("memories.autoCapture.toastDisabled"),
+        }),
+      // updateMemoryMutation's own onError already surfaces an error toast.
     });
 
   const {
