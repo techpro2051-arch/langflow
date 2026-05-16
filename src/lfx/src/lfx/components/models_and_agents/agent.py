@@ -18,7 +18,6 @@ from lfx.base.models.unified_models import (
     handle_model_input_update,
 )
 from lfx.base.models.watsonx_constants import IBM_WATSONX_URLS
-from lfx.components.agentics.helpers.model_config import validate_model_selection
 from lfx.components.helpers import CalculatorComponent, CurrentDateComponent
 from lfx.components.langchain_utilities.tool_calling import ToolCallingAgentComponent
 from lfx.custom.custom_component.component import get_component_toolkit
@@ -301,6 +300,15 @@ class AgentComponent(ToolCallingAgentComponent):
             is_connected_model = False
 
         if not is_connected_model:
+            # Lazy import: ``lfx-agentics`` is an extracted bundle that is
+            # a regular dep of langflow (via the langflow root pyproject)
+            # but not of lfx itself.  Defer the import until the agent is
+            # actually invoked so importing this module never requires
+            # the bundle to be installed.
+            from lfx_agentics.components.agentics.helpers.model_config import (
+                validate_model_selection,
+            )
+
             validate_model_selection(selected_model)
 
         # Ensure _get_llm() uses the resolved model (e.g. from legacy agent_llm/model_name)
